@@ -7,6 +7,7 @@
 - Renamed the `username` field of `Credential` to `display_name`, matching WebAuthn's `user.displayName`.
 - `CreateSession` takes the list of available transports (`as`) instead of placeholder devices (`a(ss)`).
 - daemon/ui: Add `TransportUnavailable` restart reason, sent when a transport stops after repeated failures; the UI then stops offering it.
+- Added `NotifyTransportsChanged`, sent with the full transport list when the transports offered to the user change during a request.
 
 ## Improvements
 
@@ -27,6 +28,7 @@
 - ui: Disable core dumps for the UI process, which handles typed PINs. Build with `-Denable_core_dumps=true` to allow them for debugging (#209)
 - ui: Don't crash when a request ends while the UI is still sending it events, e.g. because the caller disconnected right after starting it
 - ui: Tell the user when they enter a PIN that was already tried for the current PIN prompt, instead of sending it again. Tried PINs are kept as fixed-size SHA-256 hashes in locked memory excluded from core dumps, and wiped as soon as the prompt ends (#209)
+- daemon: Only offer hybrid (QR code) when a Bluetooth adapter is powered on, and offer it as soon as Bluetooth is turned on during a request (#206)
 
 # 0.4.0 [2026-11-05]
 
