@@ -373,6 +373,12 @@ fn check_origin_from_app(
             // Debian's Firefox ESR, launched from firefox-esr.desktop
             "firefox-esr",
             "xyz.iinuwa.credentialsd.DemoCredentialsUi",
+            // WPE/WebKitGTK browsers
+            "org.gnome.Epiphany",
+            "org.gnome.Epiphany.Devel",
+            "org.gnome.Epiphany.Canary",
+            "org.gnome.Eolie",
+            "com.igalia.wig",
         ];
         let mut privileged = trusted_clients.contains(&app_id.as_ref());
         if !privileged
