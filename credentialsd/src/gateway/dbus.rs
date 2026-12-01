@@ -341,11 +341,10 @@ async fn validate_app_details(
     let Some(unique_name) = header.sender() else {
         return Err(Error::SecurityError);
     };
-    let claimed_app_id = if !claimed_app_id.is_empty() {
-        claimed_app_id
+    let claimed_app_id = if claimed_app_id.is_empty() {
+        "unknown".to_string()
     } else {
-        tracing::warn!("App ID not specified on request. Rejecting request.");
-        return Err(Error::SecurityError);
+        claimed_app_id
     };
 
     let app_id = {
