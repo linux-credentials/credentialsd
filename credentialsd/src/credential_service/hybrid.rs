@@ -334,7 +334,7 @@ async fn run_hybrid_ceremony(
     let wait_for_response_fut = async {
         loop {
             let response: Result<CredentialResponse, _> = match request {
-                CredentialRequest::CreatePublicKeyCredentialRequest(make_request) => {
+                CredentialRequest::CreatePublicKeyCredentialRequest((make_request, _)) => {
                     channel.webauthn_make_credential(make_request).await.map(
                         |make_credential_response| {
                             CredentialResponse::from_make_credential(

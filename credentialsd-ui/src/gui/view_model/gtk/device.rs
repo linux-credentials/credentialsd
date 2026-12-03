@@ -2,6 +2,7 @@ use std::cell::RefCell;
 
 use gettextrs::gettext;
 use glib::Object;
+use gtk::gio::Icon;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -22,6 +23,9 @@ mod imp {
 
         #[property(get, set)]
         pub name: RefCell<String>,
+
+        #[property(get, set)]
+        pub icon: RefCell<Option<Icon>>,
     }
 
     // The central trait for subclassing a GObject
@@ -41,13 +45,14 @@ glib::wrapper! {
 }
 
 impl DeviceObject {
-    pub fn new(id: &str, transport: &Transport, name: &str) -> Self {
+    pub fn new(id: &str, transport: &Transport, name: &str, icon: Option<Icon>) -> Self {
         //, label: &str, icon_name: &str) -> Self {
         let transport = transport.as_str();
         Object::builder()
             .property("id", id)
             .property("transport", transport)
             .property("name", name)
+            .property("icon", icon)
             .build()
     }
 }
@@ -66,17 +71,18 @@ fn transport_name(transport: &Transport) -> String {
 impl From<crate::gui::view_model::Device> for DeviceObject {
     fn from(value: crate::gui::view_model::Device) -> Self {
         let name = transport_name(&value.transport);
-        Self::new(&value.id, &value.transport, &name)
+        Self::new(&value.id, &value.transport, &name, None)
     }
 }
 
 impl From<&crate::gui::view_model::Device> for DeviceObject {
     fn from(value: &crate::gui::view_model::Device) -> Self {
         let name = transport_name(&value.transport);
-        Self::new(&value.id, &value.transport, &name)
+        Self::new(&value.id, &value.transport, &name, None)
     }
 }
 
+/*
 impl TryFrom<DeviceObject> for crate::gui::view_model::Device {
     type Error = String;
 
@@ -88,3 +94,5 @@ impl TryFrom<DeviceObject> for crate::gui::view_model::Device {
         })
     }
 }
+
+*/

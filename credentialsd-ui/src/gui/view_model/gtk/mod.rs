@@ -58,6 +58,9 @@ mod imp {
         #[property(get, set)]
         pub credentials: RefCell<gtk::ListBox>,
 
+        #[property(get, set, nullable)]
+        pub devices: RefCell<Option<gio::ListModel>>,
+
         #[property(get, set, default)]
         pub selected_device_transport: RefCell<TransportType>,
 
@@ -171,6 +174,9 @@ impl ViewModel {
                                 }
                                 ViewUpdate::SetTransports(transports) => {
                                     view_model.update_transports(&transports)
+                                }
+                                ViewUpdate::SetDevices(devices) => {
+                                    view_model.update_devices(&devices)
                                 }
                                 ViewUpdate::SetCredentials(credentials) => {
                                     view_model.update_credentials(&credentials)
@@ -308,6 +314,60 @@ impl ViewModel {
         self.set_security_key_transport_available(security_key_available);
     }
 
+    fn update_devices(&self, devices: &[Device]) {
+        let device_objects = gio::ListStore::new::<DeviceObject>();
+        for device in devices {
+            match device.transport {
+                Transport::Internal => {
+                    // I don't like this because we have to parse this again on
+                    // the backend every time any desktop file changes.
+                    let Some(info) = gio_unix::DesktopAppInfo::new(&device.id) else {
+                        continue;
+                    };
+                    let name = info.name();
+                    device_objects.append(&DeviceObject::new(
+                        &device.id,
+                        &device.transport,
+                        name.as_str(),
+                        info.icon(),
+                    ));
+                    /*
+                    let row_box = gtk::Box::builder()
+                        .orientation(gtk::Orientation::Horizontal)
+                        .spacing(12)
+                        .margin_top(8)
+                        .margin_bottom(8)
+                        .margin_start(12)
+                        .margin_end(12)
+                        .build();
+                    let text_box = gtk::Box::builder()
+                        .orientation(gtk::Orientation::Vertical)
+                        .build();
+
+                    text_box.append(
+                        &gtk::Label::builder()
+                            .label(name)
+                            .halign(gtk::Align::Start)
+                            .build(),
+                    );
+                    text_box.append(
+                        &gtk::Label::builder()
+                            .label(device.id)
+                            .halign(gtk::Align::Start)
+                            .build(),
+                    );
+
+                    row_box.append(&icon);
+                    row_box.append(&text_box);
+                    list_model.append(&row_box);
+                    */
+                }
+                _ => continue,
+            }
+        }
+        self.set_devices(Some(device_objects.upcast::<gio::ListModel>()))
+    }
+
     fn update_credentials(&self, credentials: &[Credential]) {
         let vec: Vec<CredentialObject> = credentials
             .iter()
@@ -387,6 +447,10 @@ impl ViewModel {
 
     pub async fn send_set_new_device_pin(&self, pin: String) {
         self.send_event(ViewEvent::SetNewDevicePin(pin)).await;
+    }
+
+    pub async fn send_credential_manager_selected(&self, id: String) {
+        self.send_event(ViewEvent::DeviceSelected(id)).await;
     }
 
     fn draw_qr_code(&self, qr_data: &str) -> Texture {

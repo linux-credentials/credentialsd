@@ -498,14 +498,15 @@ async fn handle_events(
             let wait_for_cred_response_fut = async {
                 loop {
                     let response = match cred_request {
-                        CredentialRequest::CreatePublicKeyCredentialRequest(make_cred_request) => {
-                            channel
-                                .webauthn_make_credential(make_cred_request)
-                                .await
-                                .map(|response| {
-                                    UsbUvMessage::ReceivedCredentials(Box::new(response.into()))
-                                })
-                        }
+                        CredentialRequest::CreatePublicKeyCredentialRequest((
+                            make_cred_request,
+                            _,
+                        )) => channel
+                            .webauthn_make_credential(make_cred_request)
+                            .await
+                            .map(|response| {
+                                UsbUvMessage::ReceivedCredentials(Box::new(response.into()))
+                            }),
                         CredentialRequest::GetPublicKeyCredentialRequest(get_cred_request) => {
                             channel
                                 .webauthn_get_assertion(get_cred_request)

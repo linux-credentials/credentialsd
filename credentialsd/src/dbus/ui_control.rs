@@ -19,13 +19,14 @@ use credentialsd_common::model::{
     BACKGROUND_EVENT_ERROR_AUTHENTICATOR, BACKGROUND_EVENT_ERROR_CANCELLED,
     BACKGROUND_EVENT_ERROR_CREDENTIAL_EXCLUDED, BACKGROUND_EVENT_ERROR_INTERNAL,
     BACKGROUND_EVENT_ERROR_TIMED_OUT, BackgroundEvent, ClientPinEnteredOptions, Credential,
-    CredentialSelectedOptions, DiscoveryRequestedOptions, NotifyHybridConnectedOptions,
-    NotifyHybridConnectingOptions, NotifyHybridRestartingOptions, NotifyHybridStartedOptions,
-    NotifyNeedsPinOptions, NotifyNeedsUserPresenceOptions, NotifyNeedsUserVerificationOptions,
-    NotifyNfcConnectedOptions, NotifyNfcRestartingOptions, NotifyPinNotSetOptions,
-    NotifySelectingCredentialOptions, NotifyUsbConnectedOptions, NotifyUsbRestartingOptions,
-    Operation, PinNotSetError, PortalBackendOptions, SetDevicePinOptions, Transport,
-    TransportRestartReason, UserInteractedEvent, WindowHandle,
+    CredentialSelectedOptions, DeviceSelectedOptions, DiscoveryRequestedOptions,
+    NotifyAppRestartingOptions, NotifyHybridConnectedOptions, NotifyHybridConnectingOptions,
+    NotifyHybridRestartingOptions, NotifyHybridStartedOptions, NotifyNeedsPinOptions,
+    NotifyNeedsUserPresenceOptions, NotifyNeedsUserVerificationOptions, NotifyNfcConnectedOptions,
+    NotifyNfcRestartingOptions, NotifyPinNotSetOptions, NotifySelectingCredentialOptions,
+    NotifyUsbConnectedOptions, NotifyUsbRestartingOptions, Operation, PinNotSetError,
+    PortalBackendOptions, SetDevicePinOptions, Transport, TransportRestartReason,
+    UserInteractedEvent, WindowHandle,
 };
 
 /// Used by the credential service to control the UI.
@@ -109,6 +110,15 @@ trait UiControlService {
         _options: NotifySelectingCredentialOptions,
     ) -> fdo::Result<()>;
 
+    /// Emitted when the platform experiences a transient error while talking to a credential manager app.
+    #[zbus(no_reply)]
+    async fn notify_app_restarting(
+        &self,
+        session_handle: ObjectPath<'_>,
+        reason: TransportRestartReason,
+        _options: NotifyAppRestartingOptions,
+    ) -> fdo::Result<()>;
+
     /// Emitted when the platform begins scanning for CTAP2 hybrid advertisements.
     #[zbus(no_reply)]
     async fn notify_hybrid_started(
@@ -190,6 +200,14 @@ trait UiControlService {
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
+    async fn device_selected(
+        &self,
+        session_handle: ObjectPath<'_>,
+        id: String,
+        options: DeviceSelectedOptions,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
     async fn client_pin_entered(
         &self,
         session_handle: ObjectPath<'_>,
@@ -230,7 +248,9 @@ impl Ceremony {
         let response = match event {
             // TODO: Remove these events. They are no longer needed by backends, since the user
             // needs to select a device anyway.
-            BackgroundEvent::NfcIdle
+            BackgroundEvent::AppIdle
+            | BackgroundEvent::AppWaiting
+            | BackgroundEvent::NfcIdle
             | BackgroundEvent::NfcWaiting
             | BackgroundEvent::UsbIdle
             | BackgroundEvent::UsbSelectingDevice
@@ -278,6 +298,15 @@ impl Ceremony {
                         self.session_handle.as_ref(),
                         creds,
                         NotifySelectingCredentialOptions {},
+                    )
+                    .await
+            }
+            BackgroundEvent::AppRestarting { reason } => {
+                self.proxy
+                    .notify_app_restarting(
+                        self.session_handle.as_ref(),
+                        reason,
+                        NotifyAppRestartingOptions {},
                     )
                     .await
             }
@@ -566,6 +595,11 @@ async fn subscribe_ui_events(
                     DiscoveryRequested::from_message(msg)?
                         .args().ok()
                         .map(|_| UserInteractedEvent::DiscoveryRequested)
+                }
+                stringify!(DeviceSelected) => {
+                    DeviceSelected::from_message(msg)?
+                        .args().ok()
+                        .map(|args| UserInteractedEvent::DeviceSelected(args.id))
                 }
                 stringify!(ClientPinEntered) => {
                     ClientPinEntered::from_message(msg)?

@@ -50,6 +50,48 @@ template $CredentialsUiWindow: ApplicationWindow {
         child: Box {
           orientation: vertical;
           margin-start: 8;
+
+          Box {
+            orientation: vertical;
+            halign: start;
+            // visible: bind template.view-model as <$CredentialManagerViewModel>.security_key_transport_available;
+            styles [
+              "cred-source-header",
+            ]
+
+            ListView credential_manager_list_view {
+              model: NoSelection {
+                model: bind template.view_model as <$CredentialManagerViewModel>.devices;
+              };
+
+              single-click-activate: true;
+              activate => $handle_credential_manager_activated() swapped;
+
+              factory: BuilderListItemFactory {
+                template ListItem {
+                  child: Box {
+                    orientation: horizontal;
+                    spacing: 12;
+                    margin-top: 8;
+                    margin-bottom: 8;
+                    margin-start: 12;
+                    margin-end: 12;
+
+                    Image {
+                      pixel-size: 32;
+                      gicon: bind template.item as <$CredentialManagerDevice>.icon;
+                    }
+
+                    Label {
+                      halign: start;
+                      label: bind template.item as <$CredentialManagerDevice>.name;
+                    }
+                  };
+                }
+              };
+            }
+          }
+
           Box {
             orientation: vertical;
             halign: start;
@@ -164,7 +206,10 @@ template $CredentialsUiWindow: ApplicationWindow {
             margin-end: 24;
             margin-bottom: 8;
             wrap: true;
-            styles ["error"]
+
+            styles [
+              "error",
+            ]
           }
         };
       }

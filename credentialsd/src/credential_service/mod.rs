@@ -1,3 +1,4 @@
+pub mod app;
 pub mod hybrid;
 pub mod nfc;
 pub mod usb;
@@ -11,6 +12,8 @@ use std::{
 
 use async_trait::async_trait;
 use futures_lite::{FutureExt, Stream, StreamExt};
+use gio::{AppInfo, glib::object::Cast, prelude::AppInfoExt};
+use gio_unix::DesktopAppInfo;
 use libwebauthn::{
     self,
     ops::webauthn::{GetAssertionResponse, MakeCredentialResponse},
@@ -20,14 +23,18 @@ use libwebauthn::{
     pin::persistent_token::{MemoryPersistentTokenStore, PersistentTokenStore},
 };
 use nfc::{NfcEvent, NfcHandler, NfcState, NfcStateInternal};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use credentialsd_common::model::{BackgroundEvent, Transport};
+use credentialsd_common::model::{BackgroundEvent, Device, Transport};
 use zbus::zvariant::{self, Value};
 
 use crate::{
-    credential_service::{hybrid::HybridEvent, usb::UsbEvent},
+    credential_service::{
+        app::{AppEvent, AppHandler, AppState, AppStateInternal, InMemoryAppHandler},
+        hybrid::HybridEvent,
+        usb::UsbEvent,
+    },
     model::{CredentialRequest, CredentialResponse},
 };
 
@@ -157,12 +164,13 @@ pub trait ManageDevice {
         &self,
         request: &CredentialRequest,
         tx: oneshot::Sender<Result<CredentialResponse, CredentialServiceError>>,
-    ) -> Result<(RequestId, CancellationToken), CredentialServiceError>;
+    ) -> Result<(RequestId, mpsc::Sender<String>, CancellationToken), CredentialServiceError>;
     async fn cancel_request(&self, request_id: RequestId);
     async fn start_discovery(
         &self,
     ) -> Pin<Box<dyn Stream<Item = DeviceStateUpdate> + Send + 'static>>;
     fn get_transports(&self) -> Vec<Transport>;
+    fn get_devices(&self) -> Vec<Device>;
 }
 
 #[derive(Debug)]
@@ -170,6 +178,7 @@ pub struct CredentialService<H: HybridHandler, N: NfcHandler, U: UsbHandler> {
     /// Current request and channel to respond to caller.
     ctx: Arc<Mutex<Option<RequestContext>>>,
 
+    app_handler: Option<Mutex<InMemoryAppHandler>>,
     hybrid_handler: Mutex<H>,
     nfc_handler: Mutex<N>,
     usb_handler: Mutex<U>,
@@ -182,6 +191,23 @@ impl<H: HybridHandler + Debug, N: NfcHandler + Debug, U: UsbHandler + Debug>
         Self {
             ctx: Arc::new(Mutex::new(None)),
 
+            app_handler: None,
+            hybrid_handler: Mutex::new(hybrid_handler),
+            nfc_handler: Mutex::new(nfc_handler),
+            usb_handler: Mutex::new(usb_handler),
+        }
+    }
+
+    pub fn new2(
+        app_handler: InMemoryAppHandler,
+        hybrid_handler: H,
+        nfc_handler: N,
+        usb_handler: U,
+    ) -> Self {
+        Self {
+            ctx: Arc::new(Mutex::new(None)),
+
+            app_handler: Some(Mutex::new(app_handler)),
             hybrid_handler: Mutex::new(hybrid_handler),
             nfc_handler: Mutex::new(nfc_handler),
             usb_handler: Mutex::new(usb_handler),
@@ -192,6 +218,34 @@ impl<H: HybridHandler + Debug, N: NfcHandler + Debug, U: UsbHandler + Debug>
 impl<H: HybridHandler + Send, N: NfcHandler + Send, U: UsbHandler + Send>
     CredentialService<H, N, U>
 {
+    async fn get_app_credential(&self) -> Pin<Box<dyn Stream<Item = AppState> + Send + 'static>> {
+        let guard = self.ctx.lock().unwrap();
+        if let Some(RequestContext {
+            ref request,
+            ref cancellation,
+            ..
+        }) = *guard
+        {
+            let Some(handler) = &self.app_handler else {
+                return Box::pin(futures::stream::empty());
+            };
+            let stream = handler
+                .lock()
+                .unwrap()
+                .start(request.clone(), cancellation.clone());
+            let ctx = self.ctx.clone();
+            Box::pin(AppStateStream {
+                inner: stream,
+                ctx,
+                cancellation_token: cancellation.clone(),
+            })
+        } else {
+            tracing::error!(
+                "Attempted to start credential manager credential flow, but no request context was found."
+            );
+            todo!("Handle error when context is not set up.")
+        }
+    }
     async fn get_hybrid_credential(
         &self,
     ) -> Pin<Box<dyn Stream<Item = HybridState> + Send + 'static>> {
@@ -284,7 +338,7 @@ impl<H: HybridHandler + Send, N: NfcHandler + Send, U: UsbHandler + Send> Manage
         &self,
         request: &CredentialRequest,
         tx: oneshot::Sender<Result<CredentialResponse, CredentialServiceError>>,
-    ) -> Result<(RequestId, CancellationToken), CredentialServiceError> {
+    ) -> Result<(RequestId, mpsc::Sender<String>, CancellationToken), CredentialServiceError> {
         let supported_transports = supported_transports(&available_transports().await);
         let mut cred_request = self.ctx.lock().unwrap();
         if cred_request.is_some() {
@@ -305,7 +359,8 @@ impl<H: HybridHandler + Send, N: NfcHandler + Send, U: UsbHandler + Send> Manage
                 transports: supported_transports,
             };
             _ = cred_request.insert(ctx);
-            Ok((request_id, cancellation))
+            let (device_selector_tx, device_selector_rx) = tokio::sync::mpsc::channel(8);
+            Ok((request_id, device_selector_tx, cancellation))
         }
     }
 
@@ -363,6 +418,14 @@ impl<H: HybridHandler + Send, N: NfcHandler + Send, U: UsbHandler + Send> Manage
                 .boxed();
             selected_transports.push(hybrid);
         }
+        if transports.contains(&Transport::Internal) {
+            let app = self
+                .get_app_credential()
+                .await
+                .map(DeviceStateUpdate::from)
+                .boxed();
+            selected_transports.push(app);
+        }
         futures::stream::select_all(selected_transports).boxed()
     }
 
@@ -372,6 +435,79 @@ impl<H: HybridHandler + Send, N: NfcHandler + Send, U: UsbHandler + Send> Manage
             .unwrap()
             .as_ref()
             .map_or(Vec::new(), |x| x.transports.to_vec())
+    }
+
+    fn get_devices(&self) -> Vec<Device> {
+        let mut devices = Vec::new();
+        for app_info in AppInfo::all() {
+            let Some(app_info) = app_info.downcast_ref::<DesktopAppInfo>() else {
+                continue;
+            };
+
+            let Some(id) = app_info.id() else {
+                continue;
+            };
+
+            if app_info.has_key("Implements") {
+                let has_credman_intent = app_info
+                    .string_list("Implements")
+                    .iter()
+                    .any(|s| s.as_str() == "xyz.iinuwa.credentialsd.CredentialManager1");
+                if has_credman_intent {
+                    devices.push(Device {
+                        id: id.to_string(),
+                        transport: Transport::Internal,
+                    })
+                }
+            }
+        }
+        devices
+    }
+}
+
+pub struct AppStateStream<H> {
+    inner: H,
+    ctx: Arc<Mutex<Option<RequestContext>>>,
+    cancellation_token: CancellationToken,
+}
+
+impl<H> Stream for AppStateStream<H>
+where
+    H: Stream<Item = AppEvent> + Unpin + Sized,
+{
+    type Item = AppState;
+
+    fn poll_next(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> Poll<Option<Self::Item>> {
+        let ctx = &self.ctx.clone();
+        let cancellation_token = self.cancellation_token.clone();
+        match Box::pin(Box::pin(self).as_mut().inner.next()).poll(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Some(AppEvent { state })) => {
+                if cancellation_token.is_cancelled() {
+                    return Poll::Ready(None);
+                }
+                match &state {
+                    AppStateInternal::Completed(response) => {
+                        complete_request(ctx, Ok(response.clone()));
+                    }
+                    AppStateInternal::Failed(err) if is_ceremony_terminating(err) => {
+                        complete_request(ctx, Err(err.clone()));
+                    }
+                    AppStateInternal::Failed(_) => {
+                        // Non-terminating: forward the Failed state to the UI
+                        // without calling complete_request. The ceremony stays alive
+                        // for other transports. The transport is expected to restart
+                        // itself.
+                    }
+                    _ => {}
+                }
+                Poll::Ready(Some(state.into()))
+            }
+            Poll::Ready(None) => Poll::Ready(None),
+        }
     }
 }
 
@@ -515,6 +651,7 @@ where
 }
 
 pub enum DeviceStateUpdate {
+    App(AppState),
     Hybrid(HybridState),
     Nfc(NfcState),
     Usb(UsbState),
@@ -523,10 +660,17 @@ pub enum DeviceStateUpdate {
 impl From<DeviceStateUpdate> for BackgroundEvent {
     fn from(value: DeviceStateUpdate) -> Self {
         match value {
+            DeviceStateUpdate::App(state) => (&state).into(),
             DeviceStateUpdate::Hybrid(state) => (&state).into(),
             DeviceStateUpdate::Nfc(state) => (&state).into(),
             DeviceStateUpdate::Usb(state) => (&state).into(),
         }
+    }
+}
+
+impl From<AppState> for DeviceStateUpdate {
+    fn from(value: AppState) -> Self {
+        Self::App(value)
     }
 }
 
@@ -604,6 +748,7 @@ fn supported_transports(found: &[libwebauthn::Transport]) -> Vec<Transport> {
             // This is the only switch: map to `Some(Transport::Nfc)` to enable NFC.
             libwebauthn::Transport::Nfc => None,
         })
+        .chain([Transport::Internal])
         .collect()
 }
 
@@ -755,7 +900,10 @@ mod tests {
                 .await
                 .expect("Failed to parse request JSON");
 
-        CredentialRequest::CreatePublicKeyCredentialRequest(make_credentials_request)
+        CredentialRequest::CreatePublicKeyCredentialRequest((
+            make_credentials_request,
+            request_json.to_string(),
+        ))
     }
 
     #[tokio::test]
@@ -767,7 +915,7 @@ mod tests {
         let result = service.init_request(&request, tx).await;
 
         assert!(result.is_ok());
-        let (request_id, cancellation_token) = result.unwrap();
+        let (request_id, _, cancellation_token) = result.unwrap();
         assert!(request_id > 0);
         assert!(!cancellation_token.is_cancelled());
     }
@@ -778,7 +926,7 @@ mod tests {
         let (tx, _rx) = oneshot::channel();
         let request = create_test_request().await;
 
-        let (request_id, cancellation_token) = service.init_request(&request, tx).await.unwrap();
+        let (request_id, _, cancellation_token) = service.init_request(&request, tx).await.unwrap();
         assert!(!cancellation_token.is_cancelled());
 
         service.cancel_request(request_id).await;
@@ -988,7 +1136,7 @@ mod tests {
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
 
-        let (request_id, cancellation_token) = service.init_request(&request, tx).await.unwrap();
+        let (request_id, _, cancellation_token) = service.init_request(&request, tx).await.unwrap();
 
         // Token should not be cancelled initially
         assert!(!cancellation_token.is_cancelled());
@@ -1011,7 +1159,7 @@ mod tests {
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
 
-        let (request_id, cancellation_token) = service.init_request(&request, tx).await.unwrap();
+        let (request_id, _, cancellation_token) = service.init_request(&request, tx).await.unwrap();
 
         let mut usb_stream = service.get_usb_credential().await;
         let mut hybrid_stream = service.get_hybrid_credential().await;
@@ -1056,7 +1204,7 @@ mod tests {
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
 
-        let (request_id, _token) = service.init_request(&request, tx).await.unwrap();
+        let (request_id, _, _token) = service.init_request(&request, tx).await.unwrap();
 
         // Cancel the request
         service.cancel_request(request_id).await;
@@ -1076,7 +1224,7 @@ mod tests {
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
 
-        let (request_id, cancellation_token) = service.init_request(&request, tx).await.unwrap();
+        let (request_id, _, cancellation_token) = service.init_request(&request, tx).await.unwrap();
 
         // Cancel with a different ID (should be a no-op)
         let wrong_id = request_id.wrapping_add(1);
@@ -1119,14 +1267,14 @@ mod tests {
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
 
-        let (request_id_1, _token_1) = service.init_request(&request, tx).await.unwrap();
+        let (request_id_1, _, _token_1) = service.init_request(&request, tx).await.unwrap();
 
         // Cancel to free up the service
         service.cancel_request(request_id_1).await;
 
         // Start a new request
         let (tx2, _rx2) = oneshot::channel();
-        let (request_id_2, _token_2) = service.init_request(&request, tx2).await.unwrap();
+        let (request_id_2, _, _token_2) = service.init_request(&request, tx2).await.unwrap();
 
         // IDs should be different (random)
         assert_ne!(
@@ -1149,7 +1297,7 @@ mod tests {
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
 
-        let (request_id, cancellation_token) = service.init_request(&request, tx).await.unwrap();
+        let (request_id, _, cancellation_token) = service.init_request(&request, tx).await.unwrap();
 
         let mut usb_stream = service.get_usb_credential().await;
         let mut hybrid_stream = service.get_hybrid_credential().await;
@@ -1213,7 +1361,7 @@ mod tests {
         let request = create_test_request().await;
         let (tx, rx) = oneshot::channel();
 
-        let (_id, token) = service.init_request(&request, tx).await.unwrap();
+        let (_id, _, token) = service.init_request(&request, tx).await.unwrap();
 
         let mut usb_stream = service.get_usb_credential().await;
         assert!(!token.is_cancelled());
@@ -1251,7 +1399,7 @@ mod tests {
         let service = CredentialService::new(hybrid_handler, MockNfcHandler, usb_handler);
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
-        let (id, token) = service.init_request(&request, tx).await.unwrap();
+        let (id, _, token) = service.init_request(&request, tx).await.unwrap();
 
         let mut usb_stream = service.get_usb_credential().await;
         let mut hybrid_stream = service.get_hybrid_credential().await;
@@ -1292,7 +1440,8 @@ mod tests {
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
 
-        let (_request_id, cancellation_token) = service.init_request(&request, tx).await.unwrap();
+        let (_request_id, _, cancellation_token) =
+            service.init_request(&request, tx).await.unwrap();
 
         let mut usb_stream = service.get_usb_credential().await;
         let mut hybrid_stream = service.get_hybrid_credential().await;
@@ -1347,7 +1496,8 @@ mod tests {
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
 
-        let (_request_id, cancellation_token) = service.init_request(&request, tx).await.unwrap();
+        let (_request_id, _, cancellation_token) =
+            service.init_request(&request, tx).await.unwrap();
 
         let mut usb_stream = service.get_usb_credential().await;
         assert!(!cancellation_token.is_cancelled());
@@ -1377,7 +1527,8 @@ mod tests {
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
 
-        let (_request_id, cancellation_token) = service.init_request(&request, tx).await.unwrap();
+        let (_request_id, _, cancellation_token) =
+            service.init_request(&request, tx).await.unwrap();
 
         let mut usb_stream = service.get_usb_credential().await;
         let mut hybrid_stream = service.get_hybrid_credential().await;
@@ -1426,7 +1577,7 @@ mod tests {
         let service = CredentialService::new(MockHybridHandler, MockNfcHandler, usb_handler);
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
-        let (request_id, token) = service.init_request(&request, tx).await.unwrap();
+        let (request_id, _, token) = service.init_request(&request, tx).await.unwrap();
         let mut usb_stream = service.get_usb_credential().await;
 
         // Confirm stream is live
@@ -1464,7 +1615,7 @@ mod tests {
         let service = CredentialService::new(hybrid_handler, MockNfcHandler, MockUsbHandler);
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
-        let (request_id, token) = service.init_request(&request, tx).await.unwrap();
+        let (request_id, _, token) = service.init_request(&request, tx).await.unwrap();
         let mut hybrid_stream = service.get_hybrid_credential().await;
 
         // Confirm stream is live
@@ -1543,7 +1694,7 @@ mod tests {
         let service = CredentialService::new(MockHybridHandler, MockNfcHandler, usb_handler);
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
-        let (id, token) = service.init_request(&request, tx).await.unwrap();
+        let (id, _, token) = service.init_request(&request, tx).await.unwrap();
         let mut usb_stream = service.get_usb_credential().await;
 
         usb_ref.shift_state(UsbStateInternal::Failed(
@@ -1589,7 +1740,7 @@ mod tests {
         let service = CredentialService::new(MockHybridHandler, MockNfcHandler, usb_handler);
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
-        let (id, token) = service.init_request(&request, tx).await.unwrap();
+        let (id, _, token) = service.init_request(&request, tx).await.unwrap();
         let mut usb_stream = service.get_usb_credential().await;
 
         // Non-terminating error: forwarded to UI, ceremony stays alive
@@ -1622,7 +1773,7 @@ mod tests {
         let service = CredentialService::new(hybrid_handler, MockNfcHandler, MockUsbHandler);
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
-        let (id, token) = service.init_request(&request, tx).await.unwrap();
+        let (id, _, token) = service.init_request(&request, tx).await.unwrap();
         let mut hybrid_stream = service.get_hybrid_credential().await;
 
         // First QR issued
@@ -1664,7 +1815,7 @@ mod tests {
         let service = CredentialService::new(hybrid_handler, MockNfcHandler, MockUsbHandler);
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
-        let (id, token) = service.init_request(&request, tx).await.unwrap();
+        let (id, _, token) = service.init_request(&request, tx).await.unwrap();
         let mut hybrid_stream = service.get_hybrid_credential().await;
 
         hybrid_ref.shift_state(HybridStateInternal::Restarting(
@@ -1695,7 +1846,7 @@ mod tests {
         let service = CredentialService::new(MockHybridHandler, MockNfcHandler, usb_handler);
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
-        let (id, token) = service.init_request(&request, tx).await.unwrap();
+        let (id, _, token) = service.init_request(&request, tx).await.unwrap();
         let mut usb_stream = service.get_usb_credential().await;
 
         usb_ref.shift_state(UsbStateInternal::Restarting(
@@ -1726,7 +1877,7 @@ mod tests {
         let service = CredentialService::new(MockHybridHandler, MockNfcHandler, usb_handler);
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
-        let (id, token) = service.init_request(&request, tx).await.unwrap();
+        let (id, _, token) = service.init_request(&request, tx).await.unwrap();
         let mut usb_stream = service.get_usb_credential().await;
 
         // Activate: user-input required
@@ -1762,7 +1913,7 @@ mod tests {
         let service = CredentialService::new(hybrid_handler, MockNfcHandler, MockUsbHandler);
         let request = create_test_request().await;
         let (tx, _rx) = oneshot::channel();
-        let (id, token) = service.init_request(&request, tx).await.unwrap();
+        let (id, _, token) = service.init_request(&request, tx).await.unwrap();
         let mut hybrid_stream = service.get_hybrid_credential().await;
 
         hybrid_ref.shift_state(HybridStateInternal::Init("qr".to_string()));

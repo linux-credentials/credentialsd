@@ -90,7 +90,9 @@ impl GatewayService {
     ) -> Result<CreateCredentialResponse, WebAuthnError> {
         let request_environment = validate_request(&context)?;
 
-        if let ("publicKey", Some(_)) = (request.r#type.as_ref(), &request.public_key) {
+        if let ("publicKey", Some(CreatePublicKeyCredentialRequest { request_json })) =
+            (request.r#type.as_ref(), &request.public_key)
+        {
             // TODO: assert that RP ID is bound to origin:
             // - if RP ID is not set, set the RP ID to the origin's effective domain
             // - if RP ID is set, assert that it matches origin's effective domain
@@ -109,8 +111,10 @@ impl GatewayService {
                 tracing::info!("No supported algorithms given in request. Rejecting request.");
                 return Err(WebAuthnError::NotSupportedError);
             }
-            let cred_request =
-                CredentialRequest::CreatePublicKeyCredentialRequest(make_cred_request.clone());
+            let cred_request = CredentialRequest::CreatePublicKeyCredentialRequest((
+                make_cred_request.clone(),
+                request_json.to_string(),
+            ));
 
             let response = self
                 .request_controller

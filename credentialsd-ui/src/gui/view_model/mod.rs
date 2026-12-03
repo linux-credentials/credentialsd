@@ -33,6 +33,7 @@ pub(crate) struct ViewModel {
 
     // Transports offered to the user, e.g. USB and hybrid
     transports: Vec<Transport>,
+    devices: Vec<Device>,
     selected_device: Option<Device>,
 
     hybrid_qr_code_data: Option<Vec<u8>>,
@@ -48,11 +49,11 @@ impl ViewModel {
         let RequestingApplication {
             name: app_name,
             path_or_app_id: path,
-            pid: _,
         } = request.requesting_app;
 
         let app_name: Option<String> = app_name.into();
         let transports = request.initial_transports;
+        let devices = request.devices;
         Self {
             flow_controller,
             rx_event,
@@ -64,6 +65,7 @@ impl ViewModel {
             title: String::default(),
             subtitle: String::default(),
             transports,
+            devices,
             selected_device: None,
             hybrid_qr_code_data: None,
         }
@@ -121,6 +123,13 @@ impl ViewModel {
             .unwrap();
     }
 
+    async fn send_devices(&self) {
+        self.tx_update
+            .send(ViewUpdate::SetDevices(self.devices.to_owned()))
+            .await
+            .unwrap();
+    }
+
     async fn send_transports(&self) {
         self.tx_update
             .send(ViewUpdate::SetTransports(self.transports.to_owned()))
@@ -161,7 +170,14 @@ impl ViewModel {
                 Event::View(ViewEvent::Initiated) => {
                     self.update_title().await;
                     self.send_transports().await;
+                    self.send_devices().await;
                     self.start_discovery().await;
+                }
+                Event::View(ViewEvent::DeviceSelected(id)) => {
+                    let cred_service = self.flow_controller.lock().await;
+                    if cred_service.select_device(id).await.is_err() {
+                        error!("Failed to send pin to device");
+                    }
                 }
                 Event::View(ViewEvent::PinEntered(pin)) => {
                     let mut cred_service = self.flow_controller.lock().await;
@@ -298,6 +314,7 @@ impl ViewModel {
                         .unwrap();
                 }
 
+                Event::Background(BackgroundEvent::AppIdle | BackgroundEvent::AppWaiting) => {}
                 Event::Background(BackgroundEvent::NfcIdle | BackgroundEvent::NfcWaiting) => {}
                 Event::Background(BackgroundEvent::HybridIdle) => {
                     self.hybrid_qr_code_data = None;
@@ -349,7 +366,8 @@ impl ViewModel {
                     self.drop_transports(&[Transport::Nfc]).await;
                 }
                 Event::Background(
-                    BackgroundEvent::HybridRestarting { reason }
+                    BackgroundEvent::AppRestarting { reason }
+                    | BackgroundEvent::HybridRestarting { reason }
                     | BackgroundEvent::UsbRestarting { reason }
                     | BackgroundEvent::NfcRestarting { reason },
                 ) => {
@@ -372,6 +390,7 @@ impl ViewModel {
 #[derive(Serialize, Deserialize)]
 pub enum ViewEvent {
     Initiated,
+    DeviceSelected(String),
     CredentialSelected(String),
     PinEntered(String),
     SetNewDevicePin(String),
@@ -382,6 +401,9 @@ impl Debug for ViewEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Initiated => write!(f, "Initiated"),
+            Self::DeviceSelected(id) => {
+                f.debug_tuple(stringify!(DeviceSelected)).field(id).finish()
+            }
             Self::CredentialSelected(arg0) => {
                 f.debug_tuple("CredentialSelected").field(arg0).finish()
             }

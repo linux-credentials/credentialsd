@@ -12,7 +12,8 @@ use tokio::sync::mpsc;
 
 use crate::{
     credential_service::{
-        CredentialService, hybrid::InternalHybridHandler, usb::InProcessUsbHandler,
+        CredentialService, app::InMemoryAppHandler, hybrid::InternalHybridHandler,
+        usb::InProcessUsbHandler,
     },
     dbus::CredentialRequestControllerClient,
 };
@@ -51,7 +52,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     println!(" ✅");
 
     // initialize client to interact with UI
-    let credential_service = CredentialService::new(
+    let credential_service = CredentialService::new2(
+        InMemoryAppHandler::new(dbus_conn.clone()),
         InternalHybridHandler::new(),
         InProcessNfcHandler {},
         InProcessUsbHandler {},

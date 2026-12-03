@@ -22,12 +22,12 @@ use zbus::connection::Connection;
 use zbus::names::OwnedWellKnownName;
 use zbus::zvariant::OwnedObjectPath;
 
-use crate::dbus::UiControlServiceClient;
 use crate::{
     credential_service::UsbState,
     dbus::ui_control::UiController,
     model::{CredentialRequest, CredentialResponse},
 };
+use crate::{credential_service::app::AppState, dbus::UiControlServiceClient};
 use crate::{
     credential_service::{
         CredentialServiceError, DeviceStateUpdate, ManageDevice, RequestId, nfc::NfcState,
@@ -112,7 +112,8 @@ async fn handle<M: ManageDevice + Debug + Send + Sync + 'static, UC: UiControlle
         ));
     }
     let (request_tx, request_rx) = oneshot::channel();
-    let (request_id, cancellation_token) = svc.lock().await.init_request(&msg, request_tx).await?;
+    let (request_id, _, cancellation_token) =
+        svc.lock().await.init_request(&msg, request_tx).await?;
     let operation = msg.operation();
     let rp_id = msg.relying_party_id().to_string();
 
@@ -120,6 +121,7 @@ async fn handle<M: ManageDevice + Debug + Send + Sync + 'static, UC: UiControlle
 
     let top_origin = msg.top_origin().map(|o| o.to_string());
     let transports = svc.lock().await.get_transports();
+    let devices = svc.lock().await.get_devices();
 
     let ClientDetails {
         app_id,
@@ -144,6 +146,7 @@ async fn handle<M: ManageDevice + Debug + Send + Sync + 'static, UC: UiControlle
                 activation_token: activation_token.into(),
                 top_origin: top_origin.into(),
                 rp_id: Some(rp_id).into(),
+                devices: Some(devices),
             },
         )
         .await
@@ -183,6 +186,7 @@ async fn handle<M: ManageDevice + Debug + Send + Sync + 'static, UC: UiControlle
         let client_pin_tx: Arc<Mutex<Option<Sender<String>>>> = Arc::new(Mutex::new(None));
         let set_pin_tx: Arc<Mutex<Option<Sender<String>>>> = Arc::new(Mutex::new(None));
         let cred_selector_tx = Arc::new(Mutex::new(None));
+        let device_selector_tx = Arc::new(Mutex::new(None));
 
         let wait_for_ui_request_fut = async {
             loop {
@@ -195,6 +199,7 @@ async fn handle<M: ManageDevice + Debug + Send + Sync + 'static, UC: UiControlle
                         let client_pin_tx = client_pin_tx.clone();
                         let set_pin_tx = set_pin_tx.clone();
                         let cred_selector_tx = cred_selector_tx.clone();
+                        let device_selector_tx = device_selector_tx.clone();
                         let stream =
                             svc.lock()
                                 .await
@@ -202,6 +207,12 @@ async fn handle<M: ManageDevice + Debug + Send + Sync + 'static, UC: UiControlle
                                 .await
                                 .map(move |device_update| {
                                     match &device_update {
+                                        DeviceStateUpdate::App(AppState::Waiting {
+                                            selector_tx,
+                                        }) => {
+                                            *device_selector_tx.lock().unwrap() =
+                                                Some(selector_tx.clone());
+                                        }
                                         DeviceStateUpdate::Nfc(NfcState::NeedsPin {
                                             pin_tx,
                                             ..
@@ -241,6 +252,17 @@ async fn handle<M: ManageDevice + Debug + Send + Sync + 'static, UC: UiControlle
                                 });
                         let flow = flow.clone();
                         forward_background_event_stream(flow, stream);
+                    }
+                    UserInteractedEvent::DeviceSelected(id) => {
+                        let tx = { device_selector_tx.lock().unwrap().take() };
+                        if let Some(tx) = tx {
+                            if let Err(err) = tx.send(id.clone()).await {
+                                tracing::debug!(%id, %err, "Received app selection request, but app handler is no longer listening for requests");
+                            }
+                        } else {
+                            // Should we cache this and save it for "later"?
+                            tracing::debug!(%id, "Received app selection request, but app handler was not ready to receive it yet.");
+                        }
                     }
                     UserInteractedEvent::ClientPinEntered(pin_fd) => {
                         let pin_fd = OwnedFd::from(pin_fd);
@@ -426,7 +448,8 @@ mod tests {
     use std::error::Error;
     use std::pin::Pin;
 
-    use credentialsd_common::model::{Operation, Transport};
+    use credentialsd_common::model::{Device, Operation, Transport};
+    use tokio::sync::mpsc;
     use tokio_util::sync::CancellationToken;
 
     use super::*;
@@ -444,12 +467,22 @@ mod tests {
             &self,
             _request: &CredentialRequest,
             _tx: oneshot::Sender<Result<CredentialResponse, CredentialServiceError>>,
-        ) -> Result<(RequestId, CancellationToken), CredentialServiceError> {
-            Ok((TEST_REQUEST_ID, CancellationToken::new()))
+        ) -> Result<(RequestId, mpsc::Sender<String>, CancellationToken), CredentialServiceError>
+        {
+            let (_device_selector_tx, _device_selector_rx) = mpsc::channel(1);
+            Ok((
+                TEST_REQUEST_ID,
+                _device_selector_tx,
+                CancellationToken::new(),
+            ))
         }
 
         async fn cancel_request(&self, request_id: RequestId) {
             self.cancelled.lock().unwrap().push(request_id);
+        }
+
+        fn get_devices(&self) -> Vec<Device> {
+            Vec::new()
         }
 
         fn get_transports(&self) -> Vec<Transport> {
@@ -507,7 +540,7 @@ mod tests {
         let request = MakeCredentialRequest::prepare(&request_origin, request_json, &settings)
             .await
             .expect("Failed to parse request JSON");
-        CredentialRequest::CreatePublicKeyCredentialRequest(request)
+        CredentialRequest::CreatePublicKeyCredentialRequest((request, request_json.to_string()))
     }
 
     #[tokio::test]

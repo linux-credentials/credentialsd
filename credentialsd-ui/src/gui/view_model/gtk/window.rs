@@ -14,7 +14,7 @@ use crate::config::{APP_ID, PROFILE};
 use crate::gui::view_model::gtk::transport::TransportType;
 
 mod imp {
-    use crate::gui::view_model::ViewEvent;
+    use crate::gui::view_model::{ViewEvent, gtk::device::DeviceObject};
 
     use super::*;
 
@@ -102,6 +102,31 @@ mod imp {
         #[template_callback]
         fn handle_usb_nfc_pin_shown(&self, entry: &gtk::PasswordEntry) {
             entry.grab_focus();
+        }
+
+        #[template_callback]
+        fn handle_credential_manager_activated(&self, position: u32, list_view: &gtk::ListView) {
+            let view_model = &self.view_model.borrow();
+            let Some(view_model) = view_model.as_ref() else {
+                tracing::error!("No view model");
+                return;
+            };
+            let Some(device) = list_view
+                .model()
+                .and_then(|model| model.item(position))
+                .and_downcast::<DeviceObject>()
+            else {
+                return;
+            };
+            glib::spawn_future_local(clone!(
+                #[weak]
+                view_model,
+                async move {
+                    view_model
+                        .send_credential_manager_selected(device.id().to_string())
+                        .await;
+                }
+            ));
         }
     }
 

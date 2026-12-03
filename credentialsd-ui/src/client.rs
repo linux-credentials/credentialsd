@@ -21,6 +21,10 @@ impl FlowControlClient {
         self.send(UserInteractedEvent::DiscoveryRequested).await
     }
 
+    pub async fn select_device(&self, id: String) -> Result<(), ()> {
+        self.send(UserInteractedEvent::DeviceSelected(id)).await
+    }
+
     pub async fn enter_client_pin(&mut self, pin: String) -> Result<(), ()> {
         if pin.len() > CTAP_CLIENT_SECRET_MAX_LEN {
             tracing::error!("PIN is too long");

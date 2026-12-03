@@ -75,6 +75,7 @@ pub enum ViewUpdate {
         usb_prompt: String,
     },
     SetTransports(Vec<Transport>),
+    SetDevices(Vec<Device>),
     // TODO: Fix this
     SetCredentials(Vec<Credential>),
 

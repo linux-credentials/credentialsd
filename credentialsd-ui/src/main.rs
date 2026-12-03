@@ -7,7 +7,7 @@ mod hardening;
 
 use std::error::Error;
 
-use credentialsd_common::model::WindowHandle;
+use credentialsd_common::model::{Device, WindowHandle};
 use credentialsd_common::model::{Operation, Transport};
 
 use crate::dbus::CredentialPortalBackend;
@@ -60,9 +60,6 @@ pub struct RequestingApplication {
 
     /// The display name of the application.
     pub name: String,
-
-    /// The PID of the application
-    pub pid: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +74,8 @@ pub struct ViewRequest {
 
     /// Initial list of transports that may provide credentials.
     pub initial_transports: Vec<Transport>,
+
+    pub devices: Vec<Device>,
 
     /// Client window handle.
     pub window_handle: Option<WindowHandle>,

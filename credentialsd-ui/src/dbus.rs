@@ -26,13 +26,13 @@ use credentialsd_common::model::{
     BACKGROUND_EVENT_ERROR_AUTHENTICATOR, BACKGROUND_EVENT_ERROR_CANCELLED,
     BACKGROUND_EVENT_ERROR_CREDENTIAL_EXCLUDED, BACKGROUND_EVENT_ERROR_INTERNAL,
     BACKGROUND_EVENT_ERROR_TIMED_OUT, BackgroundEvent, ClientPinEnteredOptions, Credential,
-    CredentialSelectedOptions, DiscoveryRequestedOptions, NotifyHybridConnectedOptions,
-    NotifyHybridConnectingOptions, NotifyHybridRestartingOptions, NotifyHybridStartedOptions,
-    NotifyNeedsPinOptions, NotifyNeedsUserPresenceOptions, NotifyNeedsUserVerificationOptions,
-    NotifyNfcConnectedOptions, NotifyNfcRestartingOptions, NotifyPinNotSetOptions,
-    NotifySelectingCredentialOptions, NotifyUsbConnectedOptions, NotifyUsbRestartingOptions,
-    Operation, PinNotSetError, PortalBackendOptions, SetDevicePinOptions, Transport,
-    TransportRestartReason, UserInteractedEvent, WindowHandle,
+    CredentialSelectedOptions, DeviceSelectedOptions, DiscoveryRequestedOptions,
+    NotifyHybridConnectedOptions, NotifyHybridConnectingOptions, NotifyHybridRestartingOptions,
+    NotifyHybridStartedOptions, NotifyNeedsPinOptions, NotifyNeedsUserPresenceOptions,
+    NotifyNeedsUserVerificationOptions, NotifyNfcConnectedOptions, NotifyNfcRestartingOptions,
+    NotifyPinNotSetOptions, NotifySelectingCredentialOptions, NotifyUsbConnectedOptions,
+    NotifyUsbRestartingOptions, Operation, PinNotSetError, PortalBackendOptions,
+    SetDevicePinOptions, Transport, TransportRestartReason, UserInteractedEvent, WindowHandle,
 };
 
 use crate::{RequestingApplication, ViewRequest, client::FlowControlClient};
@@ -52,7 +52,6 @@ pub(crate) struct UiContext {
     transports: Vec<Transport>,
     app_id: String,
     app_display_name: String,
-    app_pid: u32,
     options: PortalBackendOptions,
 }
 
@@ -109,7 +108,6 @@ impl CredentialPortalBackend {
             transports,
             app_id,
             app_display_name,
-            app_pid,
             options,
         };
         let ui_events_forwarder_task = Arc::new(AsyncMutex::new(None));
@@ -395,6 +393,14 @@ impl CredentialPortalBackend {
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
+    async fn device_selected(
+        emitter: SignalEmitter<'_>,
+        session_handle: ObjectPath<'_>,
+        id: String,
+        options: DeviceSelectedOptions,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
     async fn client_pin_entered(
         emitter: SignalEmitter<'_>,
         session_handle: ObjectPath<'_>,
@@ -640,9 +646,15 @@ impl CeremonyObject {
                 requesting_app: RequestingApplication {
                     path_or_app_id: self.ui_context.app_id.clone(),
                     name: self.ui_context.app_display_name.clone(),
-                    pid: self.ui_context.app_pid,
                 },
                 initial_transports: self.ui_context.transports.clone(),
+                devices: self
+                    .ui_context
+                    .options
+                    .devices
+                    .as_ref()
+                    .cloned()
+                    .unwrap_or_default(),
                 window_handle: self.ui_context.parent_window.clone(),
                 activation_token: activation_token(&self.ui_context.options),
             },
@@ -680,6 +692,11 @@ impl CeremonyObject {
             UserInteractedEvent::DiscoveryRequested => {
                 emitter
                     .discovery_requested(session_handle, DiscoveryRequestedOptions {})
+                    .await?;
+            }
+            UserInteractedEvent::DeviceSelected(id) => {
+                emitter
+                    .device_selected(session_handle, id, DeviceSelectedOptions {})
                     .await?;
             }
             UserInteractedEvent::ClientPinEntered(pin_fd) => {
@@ -827,6 +844,7 @@ mod activation_token_tests {
             activation_token: token.map(str::to_string).into(),
             top_origin: None.into(),
             rp_id: None.into(),
+            devices: None,
         }
     }
 

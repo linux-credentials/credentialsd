@@ -63,6 +63,12 @@ pub enum BackgroundEvent {
         reason: TransportRestartReason,
     },
 
+    AppIdle,
+    AppWaiting,
+    AppRestarting {
+        reason: TransportRestartReason,
+    },
+
     ErrorInternal,
     ErrorTimedOut,
     ErrorCancelled,
@@ -93,11 +99,18 @@ pub struct Credential {
 #[derive(Clone, Debug, PartialEq, SerializeDict, DeserializeDict, Type)]
 pub struct CredentialSelectedOptions {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, SerializeDict, DeserializeDict, Type)]
+#[zvariant(signature = "dict")]
 pub struct Device {
     pub id: String,
     pub transport: Transport,
 }
+
+/// Emitted when the user has selected a particular device for the ceremony, for
+/// example, a credential manager.
+#[derive(Debug, PartialEq, SerializeDict, DeserializeDict, Type)]
+#[zvariant(signature = "dict")]
+pub struct DeviceSelectedOptions {}
 
 /// Emitted when the backend is ready to start credential discovery.
 #[derive(Debug, PartialEq, SerializeDict, DeserializeDict, Type)]
@@ -127,6 +140,10 @@ pub enum PinNotSetError {
     #[serde(other)]
     PinNotSet,
 }
+
+#[derive(Debug, SerializeDict, DeserializeDict, Type)]
+#[zvariant(signature = "dict")]
+pub struct NotifyAppRestartingOptions {}
 
 #[derive(Debug, PartialEq, SerializeDict, DeserializeDict, Type)]
 #[zvariant(signature = "dict")]
@@ -198,6 +215,8 @@ pub struct PortalBackendOptions {
 
     /// RP ID of the request. Required for WebAuthn/PublicKey requests.
     pub rp_id: Optional<String>,
+
+    pub devices: Option<Vec<Device>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -288,6 +307,8 @@ pub enum UserInteractedEvent {
     /// Start discovery
     DiscoveryRequested,
 
+    DeviceSelected(String),
+
     /// Send client PIN. Length of the PIN MUST not be greater than 63 bytes.
     /// File descriptor must be memory-mapped to be read.
     ClientPinEntered(OwnedFd),
@@ -306,6 +327,9 @@ impl std::fmt::Debug for UserInteractedEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::DiscoveryRequested => write!(f, stringify!(DiscoveryRequested)),
+            Self::DeviceSelected(id) => {
+                f.debug_tuple(stringify!(DeviceSelected)).field(id).finish()
+            }
             Self::ClientPinEntered(_) => f
                 .debug_tuple(stringify!(ClientPinEntered))
                 .field(&"******".to_string())

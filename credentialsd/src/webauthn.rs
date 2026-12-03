@@ -164,6 +164,8 @@ impl Display for OriginParseError {
     }
 }
 
+struct WebAuthnAttestationObject {}
+
 #[cfg(test)]
 mod tests {
     use crate::webauthn::{Origin, OriginParseError};
