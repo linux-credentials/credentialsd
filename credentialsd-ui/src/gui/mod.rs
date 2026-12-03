@@ -78,7 +78,7 @@ pub enum ViewUpdate {
     // TODO: Fix this
     SetCredentials(Vec<Credential>),
 
-    WaitingForDevice(Device),
+    WaitingForDevice(Transport),
     SelectingDevice,
 
     NeedsPin {

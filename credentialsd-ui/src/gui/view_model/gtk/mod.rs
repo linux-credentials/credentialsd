@@ -1,6 +1,7 @@
 mod application;
 pub mod credential;
 pub mod device;
+pub mod transport;
 mod window;
 
 use async_std::channel::{Receiver, Sender};
@@ -25,6 +26,7 @@ use super::{ViewEvent, ViewUpdate};
 
 use self::credential::CredentialObject;
 use self::device::DeviceObject;
+use self::transport::TransportType;
 
 mod imp {
     use std::cell::RefCell;
@@ -56,8 +58,8 @@ mod imp {
         #[property(get, set)]
         pub credentials: RefCell<gtk::ListBox>,
 
-        #[property(get, set)]
-        pub selected_device: RefCell<Option<DeviceObject>>,
+        #[property(get, set, default)]
+        pub selected_device_transport: RefCell<TransportType>,
 
         #[property(get, set)]
         pub usb_nfc_pin_entry_visible: RefCell<bool>,
@@ -174,8 +176,8 @@ impl ViewModel {
                                     view_model.update_credentials(&credentials)
                                 }
                                 ViewUpdate::SelectingDevice => view_model.selecting_device(),
-                                ViewUpdate::WaitingForDevice(device) => {
-                                    view_model.waiting_for_device(&device)
+                                ViewUpdate::WaitingForDevice(transport) => {
+                                    view_model.waiting_for_device(&transport)
                                 }
                                 ViewUpdate::NeedsPin { attempts_left } => {
                                     let prompt = if let Some(left) = attempts_left {
@@ -238,10 +240,7 @@ impl ViewModel {
                                 ViewUpdate::HybridConnecting => {
                                     view_model.set_qr_code_visible(false);
                                     _ = view_model.qr_code_paintable();
-                                    view_model.waiting_for_device(&Device {
-                                        id: "x".to_string(),
-                                        transport: Transport::HybridQr,
-                                    });
+                                    view_model.waiting_for_device(&Transport::HybridQr);
                                     view_model.set_prompt(gettext(
                                         "Connecting to your device. Make sure both devices are near each other and have Bluetooth enabled.",
                                     ));
@@ -356,8 +355,8 @@ impl ViewModel {
         self.set_credentials(credential_list);
     }
 
-    fn waiting_for_device(&self, device: &Device) {
-        match device.transport {
+    fn waiting_for_device(&self, transport: &Transport) {
+        match transport {
             Transport::Usb => {
                 self.set_prompt(gettext("Insert your security key."));
             }
@@ -372,8 +371,8 @@ impl ViewModel {
                 todo!();
             }
         }
-        let device_object: DeviceObject = device.into();
-        self.set_selected_device(device_object);
+        let transport_type: TransportType = transport.into();
+        self.set_selected_device_transport(transport_type);
     }
 
     fn selecting_device(&self) {

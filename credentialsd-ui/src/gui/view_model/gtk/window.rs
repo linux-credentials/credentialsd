@@ -8,10 +8,10 @@ use gdk::Texture;
 use glib::{Properties, clone};
 use gtk::{Picture, prelude::*};
 
+use super::ViewModel;
 use super::application::CredentialsUi;
-use super::{ViewModel, device::DeviceObject};
 use crate::config::{APP_ID, PROFILE};
-use crate::gui::view_model::Transport;
+use crate::gui::view_model::gtk::transport::TransportType;
 
 mod imp {
     use crate::gui::view_model::ViewEvent;
@@ -199,18 +199,15 @@ impl CredentialsUiWindow {
         let view_model = view_model.as_ref().expect("view model to exist");
         let stack: &gtk::Stack = &self.imp().stack.get();
         let qr_code_pic: &Picture = &self.imp().qr_code_pic.get();
-        view_model.connect_selected_device_notify(clone!(
+        view_model.connect_selected_device_transport_notify(clone!(
             #[weak]
             stack,
             move |vm| {
-                let d = vm.selected_device();
-                let d = d
-                    .and_downcast_ref::<DeviceObject>()
-                    .expect("selected device to exist at notify");
-                match d.transport().try_into() {
-                    Ok(Transport::Usb) => stack.set_visible_child_name("usb_or_nfc"),
-                    Ok(Transport::HybridQr) => stack.set_visible_child_name("hybrid_qr"),
-                    Ok(Transport::Nfc) => stack.set_visible_child_name("usb_or_nfc"),
+                let d = vm.selected_device_transport();
+                match d {
+                    TransportType::Usb => stack.set_visible_child_name("usb_or_nfc"),
+                    TransportType::HybridQr => stack.set_visible_child_name("hybrid_qr"),
+                    TransportType::Nfc => stack.set_visible_child_name("usb_or_nfc"),
                     _ => {}
                 };
             }

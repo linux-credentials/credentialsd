@@ -218,10 +218,7 @@ impl ViewModel {
                 Event::Background(BackgroundEvent::UsbConnected) => {
                     info!("Found USB device");
                     self.tx_update
-                        .send(ViewUpdate::WaitingForDevice(Device {
-                            id: "TODO: bogus".to_string(),
-                            transport: Transport::Usb,
-                        }))
+                        .send(ViewUpdate::WaitingForDevice(Transport::Usb))
                         .await
                         .unwrap();
                 }
@@ -296,10 +293,7 @@ impl ViewModel {
                 Event::Background(BackgroundEvent::NfcConnected) => {
                     info!("Found NFC device");
                     self.tx_update
-                        .send(ViewUpdate::WaitingForDevice(Device {
-                            id: "TODO: bogus".to_string(),
-                            transport: Transport::Nfc,
-                        }))
+                        .send(ViewUpdate::WaitingForDevice(Transport::Nfc))
                         .await
                         .unwrap();
                 }
@@ -320,10 +314,7 @@ impl ViewModel {
                 Event::Background(BackgroundEvent::HybridConnecting) => {
                     self.hybrid_qr_code_data = None;
                     self.tx_update
-                        .send(ViewUpdate::WaitingForDevice(Device {
-                            id: "TODO: bogus".to_string(),
-                            transport: Transport::HybridQr,
-                        }))
+                        .send(ViewUpdate::WaitingForDevice(Transport::HybridQr))
                         .await
                         .unwrap();
                     self.tx_update
