@@ -59,6 +59,7 @@ sequenceDiagram
 ### Improvements
 
 - Document errors returned to gateway requests
+- (Gateway): Accept `http://localhost` (any port) as `origin` and `top_origin`.
 
 ## [0.1.0] - 2025-08-14
 
@@ -232,8 +233,9 @@ specified. For certain credentials, cross-origin requests are not allowed and
 will be denied.
 
 At this time, only [web origins][web-origins] with HTTPS schemes are permitted
-for the `origin`, for example, `https://example.com`. No Unicode characters or
-Punyode are currently permitted.
+for the `origin`, for example, `https://example.com`, as well as `http://localhost`
+with any port, as allowed by WebAuthn. No Unicode characters or Punyode are
+currently permitted.
 
 The origin must be a registrable domain, not a top-level domain nor a public
 suffix, as defined by the [Public Suffix List][PSL].

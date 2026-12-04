@@ -54,7 +54,14 @@ impl FromStr for AppId {
 /// The origin of the client for the request.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Origin {
-    Https { host: String, port: Option<u16> },
+    Https {
+        host: String,
+        port: Option<u16>,
+    },
+    /// `http://localhost`, the only plain-HTTP origin WebAuthn allows.
+    Http {
+        port: Option<u16>,
+    },
     AppId(AppId),
 }
 
@@ -63,6 +70,12 @@ impl Display for Origin {
         match self {
             Origin::Https { host, port } => {
                 write!(f, "https://{}", host)?;
+                if let Some(port) = port {
+                    write!(f, ":{port}")?;
+                }
+            }
+            Origin::Http { port } => {
+                write!(f, "http://localhost")?;
                 if let Some(port) = port {
                     write!(f, ":{port}")?;
                 }
@@ -84,6 +97,9 @@ impl TryFrom<&Origin> for RelyingPartyId {
         match origin {
             Origin::Https { host, .. } => {
                 RelyingPartyId::try_from(host.as_str()).map_err(|_| OriginParseError::Host)
+            }
+            Origin::Http { .. } => {
+                RelyingPartyId::try_from("localhost").map_err(|_| OriginParseError::Host)
             }
             Origin::AppId(_) => Err(OriginParseError::Scheme),
         }
@@ -123,6 +139,20 @@ impl FromStr for Origin {
             };
 
             Ok(Origin::Https { host, port })
+        } else if let Some(rest) = s.strip_prefix("http://") {
+            // WebAuthn only allows http for the host `localhost`, with any port.
+            // Other loopback hosts (`*.localhost`, `127.0.0.1`, `[::1]`) are not accepted.
+            let (host, port_candidate) = rest
+                .split_once(':')
+                .map(|(h, p)| (h, Some(p)))
+                .unwrap_or((rest, None));
+            if !host.eq_ignore_ascii_case("localhost") {
+                return Err(OriginParseError::Scheme);
+            }
+            let Ok(port) = port_candidate.map(|p| p.parse()).transpose() else {
+                return Err(OriginParseError::Port);
+            };
+            Ok(Origin::Http { port })
         } else if let Some(app_id_candidate) = s.strip_prefix("app:") {
             let app_id = app_id_candidate
                 .parse()
@@ -174,6 +204,32 @@ mod tests {
         };
         assert_eq!(expected_host, host);
         assert_eq!(expected_port, port);
+    }
+
+    #[test]
+    fn test_origin_parse_http_localhost_succeeds() {
+        let origin: Origin = "http://LocalHost".parse().unwrap();
+        assert_eq!(Origin::Http { port: None }, origin);
+        let origin: Origin = "http://localhost:8080".parse().unwrap();
+        assert_eq!(Origin::Http { port: Some(8080) }, origin);
+        assert_eq!("http://localhost:8080", origin.to_string());
+    }
+
+    #[test]
+    fn test_http_localhost_origin_converts_to_rp_id_and_libwebauthn_origin() {
+        use libwebauthn::ops::webauthn::idl::origin::Origin as LibwebauthnOrigin;
+
+        let origin: Origin = "http://localhost:8080".parse().unwrap();
+        let rp_id = crate::webauthn::RelyingPartyId::try_from(&origin).unwrap();
+        assert_eq!("localhost", &*rp_id);
+        let origin = LibwebauthnOrigin::try_from(&origin).unwrap();
+        assert_eq!("http://localhost:8080", origin.to_string());
+    }
+
+    #[test]
+    fn test_origin_parse_http_localhost_with_path_fails() {
+        let err = "http://localhost:8080/".parse::<Origin>().unwrap_err();
+        assert!(matches!(err, OriginParseError::Port));
     }
 
     #[test]

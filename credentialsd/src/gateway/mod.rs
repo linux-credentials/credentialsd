@@ -399,8 +399,13 @@ fn check_origin_from_privileged_client(
     top_origin: Option<&Origin>,
 ) -> Result<NavigationContext, WebAuthnError> {
     match (origin, top_origin) {
-        (origin @ Origin::Https { .. }, None) => Ok(NavigationContext::SameOrigin(origin.clone())),
-        (origin @ Origin::Https { .. }, Some(top_origin @ Origin::Https { .. })) => {
+        (origin @ (Origin::Https { .. } | Origin::Http { .. }), None) => {
+            Ok(NavigationContext::SameOrigin(origin.clone()))
+        }
+        (
+            origin @ (Origin::Https { .. } | Origin::Http { .. }),
+            Some(top_origin @ (Origin::Https { .. } | Origin::Http { .. })),
+        ) => {
             if origin == top_origin {
                 Ok(NavigationContext::SameOrigin(origin.clone()))
             } else {
@@ -577,6 +582,68 @@ mod test {
             check_same_origin("https://example.com"),
             Ok(NavigationContext::SameOrigin(Origin::Https { host, .. })) if host == "example.com"
         ))
+    }
+
+    fn check_cross_origin(
+        origin: &str,
+        top_origin: &str,
+    ) -> Result<NavigationContext, WebAuthnError> {
+        let origin = origin.parse().unwrap();
+        let top_origin = top_origin.parse().unwrap();
+        check_origin_from_privileged_client(&origin, Some(&top_origin))
+    }
+
+    #[test]
+    fn test_http_localhost_origin_returns_success() {
+        for origin in ["http://localhost", "http://localhost:8080"] {
+            assert!(
+                matches!(
+                    check_same_origin(origin),
+                    Ok(NavigationContext::SameOrigin(o)) if o.to_string() == origin
+                ),
+                "{origin} should be a same-origin request"
+            );
+        }
+    }
+
+    #[test]
+    fn test_http_localhost_with_same_top_origin_is_same_origin() {
+        assert!(matches!(
+            check_cross_origin("http://localhost:8080", "http://localhost:8080"),
+            Ok(NavigationContext::SameOrigin(o)) if o.to_string() == "http://localhost:8080"
+        ));
+    }
+
+    #[test]
+    fn test_http_localhost_with_different_top_origin_is_cross_origin() {
+        assert!(matches!(
+            check_cross_origin("https://example.com", "http://localhost:8080"),
+            Ok(NavigationContext::CrossOrigin((o, top)))
+                if o.to_string() == "https://example.com"
+                    && top.to_string() == "http://localhost:8080"
+        ));
+        assert!(matches!(
+            check_cross_origin("http://localhost:8080", "http://localhost:9090"),
+            Ok(NavigationContext::CrossOrigin(_))
+        ));
+    }
+
+    #[test]
+    fn test_http_origin_for_other_hosts_is_rejected() {
+        for origin in [
+            "http://example.com",
+            "http://localhost.evil.com",
+            "http://evil.localhost",
+            "http://127.0.0.1",
+            "http://[::1]",
+            "http://localhost:80a",
+            "http://localhost/",
+        ] {
+            assert!(
+                origin.parse::<Origin>().is_err(),
+                "{origin} should not be accepted as an origin"
+            );
+        }
     }
 
     #[test]
