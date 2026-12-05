@@ -5,8 +5,8 @@ use std::{sync::Arc, thread::JoinHandle};
 
 use async_std::{channel::Receiver, sync::Mutex as AsyncMutex};
 
-use credentialsd_common::model::Device;
 use credentialsd_common::model::{Credential, PinNotSetError, WindowHandle};
+use credentialsd_common::model::{Device, Transport};
 
 use crate::{ViewRequest, client::FlowControlClient};
 
@@ -39,6 +39,7 @@ fn run_gui(
             .ok()
     });
 
+    let activation_token = request.activation_token.clone();
     let (tx_update, rx_update) = async_std::channel::unbounded::<ViewUpdate>();
     let (tx_event, rx_event) = async_std::channel::unbounded::<ViewEvent>();
     let tx_event2 = tx_event.clone();
@@ -60,7 +61,7 @@ fn run_gui(
         // TODO: Clean up flow_object when request completes
     });
 
-    view_model::gtk::start_gtk_app(parent_window, tx_event, rx_update);
+    view_model::gtk::start_gtk_app(parent_window, activation_token, tx_event, rx_update);
 
     async_std::task::block_on(event_loop.cancel());
 }
@@ -73,7 +74,7 @@ pub enum ViewUpdate {
         qr_prompt: String,
         usb_prompt: String,
     },
-    SetDevices(Vec<Device>),
+    SetTransports(Vec<Transport>),
     // TODO: Fix this
     SetCredentials(Vec<Credential>),
 
@@ -96,8 +97,11 @@ pub enum ViewUpdate {
     HybridConnected,
 
     /// A transport ceremony was interrupted by a non-terminating error and
-    /// is restarting. The UI should navigate back to the start page.
-    TransportRestarting,
+    /// is restarting. The UI should navigate back to the start page and display
+    /// the provided localized message.
+    TransportRestarting {
+        message: String,
+    },
 
     Completed,
     Cancelled,

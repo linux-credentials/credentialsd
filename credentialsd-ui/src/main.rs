@@ -3,16 +3,23 @@ mod client;
 mod config;
 mod dbus;
 mod gui;
+mod hardening;
 
 use std::error::Error;
 
 use credentialsd_common::model::WindowHandle;
-use credentialsd_common::model::{Device, Operation};
+use credentialsd_common::model::{Operation, Transport};
 
 use crate::dbus::CredentialPortalBackend;
 
 fn main() -> Result<(), Box<dyn Error>> {
     tracing_subscriber::fmt::init();
+    // Keep typed PINs out of core dumps.
+    if config::ENABLE_CORE_DUMPS {
+        tracing::info!("Core dumps are enabled by the enable_core_dumps build option");
+    } else if let Err(err) = hardening::disable_core_dumps() {
+        tracing::warn!(%err, "Failed to disable core dumps");
+    }
     tracing::debug!("Starting credentials UI service");
     async_std::task::block_on(run())
 }
@@ -68,9 +75,13 @@ pub struct ViewRequest {
     /// Details about the application requesting credentials.
     pub requesting_app: RequestingApplication,
 
-    /// Initial list of device interfaces that may provide credentials.
-    pub initial_devices: Vec<Device>,
+    /// Initial list of transports that may provide credentials.
+    pub initial_transports: Vec<Transport>,
 
     /// Client window handle.
     pub window_handle: Option<WindowHandle>,
+
+    /// XDG activation token (Wayland) or startup notification ID (X11) that
+    /// lets the UI window take focus.
+    pub activation_token: Option<String>,
 }

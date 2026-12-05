@@ -14,8 +14,10 @@ use std::{
 
 use credentialsd_common::model::WindowHandle;
 use tokio::sync::Mutex as AsyncMutex;
+use tokio_util::sync::CancellationToken;
 use zbus::{
     Connection,
+    names::OwnedWellKnownName,
     zvariant::{DeserializeDict, NoneValue, OwnedValue, SerializeDict, Type},
 };
 
@@ -81,8 +83,10 @@ impl GatewayService {
         &self,
         request: CreateCredentialRequest,
         context: RequestContext,
+        cancellation: CancellationToken,
         parent_window: Option<WindowHandle>,
         activation_token: Option<String>,
+        ui_backend: Option<OwnedWellKnownName>,
     ) -> Result<CreateCredentialResponse, WebAuthnError> {
         let request_environment = validate_request(&context)?;
 
@@ -113,8 +117,10 @@ impl GatewayService {
                 .request_credential(
                     context.into(),
                     cred_request,
+                    cancellation,
                     parent_window,
                     activation_token,
+                    ui_backend,
                 )
                 .await?;
 
@@ -146,8 +152,10 @@ impl GatewayService {
         &self,
         request: GetCredentialRequest,
         context: RequestContext,
+        cancellation: CancellationToken,
         parent_window: Option<WindowHandle>,
         activation_token: Option<String>,
+        ui_backend: Option<OwnedWellKnownName>,
     ) -> Result<GetCredentialResponse, WebAuthnError> {
         let request_environment = validate_request(&context)?;
 
@@ -175,8 +183,10 @@ impl GatewayService {
                 .request_credential(
                     context.into(),
                     cred_request,
+                    cancellation,
                     parent_window,
                     activation_token,
+                    ui_backend,
                 )
                 .await?;
 
@@ -274,8 +284,7 @@ async fn should_trust_app_id(connection: &Connection, pidfd: BorrowedFd<'_>) -> 
         PathBuf::from("/usr/local/lib/xdg-desktop-portal"),
         PathBuf::from("/usr/local/libexec/xdg-desktop-portal"),
     ];
-    if cfg!(debug_assertions) {
-        let trusted_callers_env = std::env::var("CREDSD_TRUSTED_CALLERS").unwrap_or_default();
+    if let Some(trusted_callers_env) = trusted_client_override(TRUSTED_CALLERS_ENV) {
         let custom_paths = trusted_callers_env
             .split(',')
             .filter_map(|path| Path::new(path).canonicalize().ok());
@@ -338,6 +347,19 @@ async fn read_pid_from_pidfd<'a>(pidfd: BorrowedFd<'a>) -> Option<u32> {
     Some(pid)
 }
 
+pub(crate) const TRUSTED_CALLERS_ENV: &str = "CREDSD_TRUSTED_CALLERS";
+pub(crate) const TRUSTED_APP_IDS_ENV: &str = "CREDSD_TRUSTED_APP_IDS";
+
+/// Reads a development-only override of the trusted callers or app IDs.
+/// Always `None` unless built with `-Denable_trusted_client_overrides=true`.
+fn trusted_client_override(var: &str) -> Option<String> {
+    if cfg!(feature = "trusted-client-overrides") {
+        Some(std::env::var(var).unwrap_or_default())
+    } else {
+        None
+    }
+}
+
 fn check_origin_from_app(
     app_id: &AppId,
     origin: Origin,
@@ -348,15 +370,21 @@ fn check_origin_from_app(
             "org.mozilla.firefox",
             "firefox",
             "firefox-developer-edition",
+            // Debian's Firefox ESR, launched from firefox-esr.desktop
+            "firefox-esr",
             "xyz.iinuwa.credentialsd.DemoCredentialsUi",
+            // WPE/WebKitGTK browsers
+            "org.gnome.Epiphany",
+            "org.gnome.Epiphany.Devel",
+            "org.gnome.Epiphany.Canary",
+            "org.gnome.Eolie",
+            "com.igalia.wig",
         ];
         let mut privileged = trusted_clients.contains(&app_id.as_ref());
-        if cfg!(debug_assertions) && !privileged {
-            let trusted_clients_env = std::env::var("CREDSD_TRUSTED_APP_IDS").unwrap_or_default();
-            privileged = trusted_clients_env
-                .split(',')
-                .map(String::from)
-                .any(|c| app_id.as_ref() == c);
+        if !privileged
+            && let Some(trusted_clients_env) = trusted_client_override(TRUSTED_APP_IDS_ENV)
+        {
+            privileged = trusted_clients_env.split(',').any(|c| app_id.as_ref() == c);
         }
         privileged
     };
@@ -537,9 +565,12 @@ impl Display for WebAuthnError {
 
 #[cfg(test)]
 mod test {
-    use crate::webauthn::{NavigationContext, Origin};
+    use crate::webauthn::{AppId, NavigationContext, Origin};
 
-    use super::{WebAuthnError, check_origin_from_privileged_client};
+    use super::{
+        RequestKind, WebAuthnError, check_origin_from_app, check_origin_from_privileged_client,
+        trusted_client_override,
+    };
 
     fn check_same_origin(origin: &str) -> Result<NavigationContext, WebAuthnError> {
         let origin = origin.parse().unwrap();
@@ -560,5 +591,40 @@ mod test {
             check_same_origin("app:com.example.App"),
             Err(WebAuthnError::SecurityError)
         ))
+    }
+
+    fn request_kind_for_app(app_id: &str) -> RequestKind {
+        let app_id: AppId = app_id.parse().unwrap();
+        let origin = "https://example.com".parse().unwrap();
+        check_origin_from_app(&app_id, origin, None).unwrap()
+    }
+
+    #[test]
+    fn test_firefox_esr_is_privileged() {
+        assert!(matches!(
+            request_kind_for_app("firefox-esr"),
+            RequestKind::Privileged { .. }
+        ))
+    }
+
+    #[test]
+    fn test_unknown_app_is_unprivileged() {
+        assert!(matches!(
+            request_kind_for_app("com.example.App"),
+            RequestKind::Unprivileged(_)
+        ))
+    }
+
+    // PATH is always set, so these check the feature gate without set_var.
+    #[cfg(not(feature = "trusted-client-overrides"))]
+    #[test]
+    fn test_env_overrides_are_ignored_without_overrides_feature() {
+        assert_eq!(trusted_client_override("PATH"), None);
+    }
+
+    #[cfg(feature = "trusted-client-overrides")]
+    #[test]
+    fn test_env_overrides_are_read_with_overrides_feature() {
+        assert!(trusted_client_override("PATH").is_some_and(|p| !p.is_empty()));
     }
 }

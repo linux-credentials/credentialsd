@@ -1,10 +1,44 @@
 # [unreleased]
 
+## Breaking Changes
+
+### UI Controller API
+
+- Renamed the `username` field of `Credential` to `display_name`, matching WebAuthn's `user.displayName`.
+- `CreateSession` takes the list of available transports (`as`) instead of placeholder devices (`a(ss)`).
+- daemon/ui: Add `TransportUnavailable` restart reason, sent when a transport stops after repeated failures; the UI then stops offering it.
+
 ## Improvements
 
+- ui: Display restart reason in case of premature failure
+- daemon: Stop retrying a transport after 5 consecutive failures before user interaction; other transports keep running.
+- daemon: Show the UI through the backend that xdg-desktop-portal selects, passed in the new `ui_backend` option
+- daemon: Treat Debian's Firefox ESR (app ID `firefox-esr`) as a privileged client, like the other Firefox builds
+- daemon: Treat some WebKitGTK browsers (GNOME Web/Epiphany, Eolie, and Wig) as privileged clients
+- build: Build the Rust code with Cargo's release profile again when Meson's `profile` is `release`. Since 0.4.0 it was built in debug mode.
 - build: Don't require libadwaita by default
+- daemon: Only read `CREDSD_TRUSTED_CALLERS` and `CREDSD_TRUSTED_APP_IDS` when built with `-Denable_trusted_client_overrides=true`, instead of in every debug build. Since 0.4.0's release builds were debug builds, they read these variables too.
+- daemon: Build the list of devices offered to the user from libwebauthn's `available_transports()`, the same source discovery uses (#32)
+- daemon: Allow clients to cancel requests through xdg-desktop-portal.
+- daemon: Cancel a request when the client that started it disconnects, e.g. because it crashed (#274)
+- ui: Pass the caller's activation token to the compositor when showing the dialog, so it can take focus when the requesting window is in the background (#152)
+- ui: Disable core dumps for the UI process, which handles typed PINs. Build with `-Denable_core_dumps=true` to allow them for debugging (#209)
+- ui: Don't crash when a request ends while the UI is still sending it events, e.g. because the caller disconnected right after starting it
 
 # 0.4.0 [2026-11-05]
+
+## Breaking changes
+
+### Backend API
+
+- Adds new Background Event variants, `HybridRestarting`, `NfcRestarting`, and
+  `UsbRestarting`, which signal to the UI that a particular transport experienced a
+  non-ceremony-terminating transport error, and that the UI should refresh the UI
+  if that transport's UI was active.
+
+### Packaging
+
+- Changed the `default` profile to `release`, to be more clear. This may break packaging flows.
 
 ## Improvements
 

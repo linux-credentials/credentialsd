@@ -25,15 +25,14 @@ use zbus::{
 use credentialsd_common::model::{
     BACKGROUND_EVENT_ERROR_AUTHENTICATOR, BACKGROUND_EVENT_ERROR_CANCELLED,
     BACKGROUND_EVENT_ERROR_CREDENTIAL_EXCLUDED, BACKGROUND_EVENT_ERROR_INTERNAL,
-    BACKGROUND_EVENT_ERROR_NO_CREDENTIALS, BACKGROUND_EVENT_ERROR_PIN_ATTEMPTS_EXHAUSTED,
-    BACKGROUND_EVENT_ERROR_PIN_NOT_SET, BACKGROUND_EVENT_ERROR_TIMED_OUT, BackgroundEvent,
-    ClientPinEnteredOptions, Credential, CredentialSelectedOptions, Device,
-    DiscoveryRequestedOptions, NotifyHybridConnectedOptions, NotifyHybridConnectingOptions,
-    NotifyHybridRestartingOptions, NotifyHybridStartedOptions, NotifyNeedsPinOptions,
-    NotifyNeedsUserPresenceOptions, NotifyNeedsUserVerificationOptions, NotifyNfcConnectedOptions,
-    NotifyNfcRestartingOptions, NotifyPinNotSetOptions, NotifySelectingCredentialOptions,
-    NotifyUsbConnectedOptions, NotifyUsbRestartingOptions, Operation, PinNotSetError,
-    PortalBackendOptions, SetDevicePinOptions, UserInteractedEvent, WindowHandle,
+    BACKGROUND_EVENT_ERROR_TIMED_OUT, BackgroundEvent, ClientPinEnteredOptions, Credential,
+    CredentialSelectedOptions, DiscoveryRequestedOptions, NotifyHybridConnectedOptions,
+    NotifyHybridConnectingOptions, NotifyHybridRestartingOptions, NotifyHybridStartedOptions,
+    NotifyNeedsPinOptions, NotifyNeedsUserPresenceOptions, NotifyNeedsUserVerificationOptions,
+    NotifyNfcConnectedOptions, NotifyNfcRestartingOptions, NotifyPinNotSetOptions,
+    NotifySelectingCredentialOptions, NotifyUsbConnectedOptions, NotifyUsbRestartingOptions,
+    Operation, PinNotSetError, PortalBackendOptions, SetDevicePinOptions, Transport,
+    TransportRestartReason, UserInteractedEvent, WindowHandle,
 };
 
 use crate::{RequestingApplication, ViewRequest, client::FlowControlClient};
@@ -50,7 +49,7 @@ pub struct CredentialPortalBackend {
 pub(crate) struct UiContext {
     parent_window: Option<WindowHandle>,
     r#type: Operation,
-    devices: Vec<Device>,
+    transports: Vec<Transport>,
     app_id: String,
     app_display_name: String,
     app_pid: u32,
@@ -72,7 +71,7 @@ impl CredentialPortalBackend {
         parent_window: Optional<WindowHandle>,
         _origin: String,
         r#type: Operation,
-        devices: Vec<Device>,
+        transports: Vec<Transport>,
         app_id: String,
         app_pid: u32,
         options: PortalBackendOptions,
@@ -107,7 +106,7 @@ impl CredentialPortalBackend {
         let ui_context = UiContext {
             parent_window: parent_window.into(),
             r#type,
-            devices,
+            transports,
             app_id,
             app_display_name,
             app_pid,
@@ -312,12 +311,13 @@ impl CredentialPortalBackend {
         &self,
         #[zbus(object_server)] object_server: &ObjectServer,
         session_handle: ObjectPath<'_>,
+        reason: TransportRestartReason,
         _options: NotifyHybridRestartingOptions,
     ) -> fdo::Result<()> {
         self.notify_state_changed(
             object_server,
             session_handle,
-            BackgroundEvent::HybridRestarting,
+            BackgroundEvent::HybridRestarting { reason },
         )
         .await
     }
@@ -326,12 +326,13 @@ impl CredentialPortalBackend {
         &self,
         #[zbus(object_server)] object_server: &ObjectServer,
         session_handle: ObjectPath<'_>,
+        reason: TransportRestartReason,
         _options: NotifyUsbRestartingOptions,
     ) -> fdo::Result<()> {
         self.notify_state_changed(
             object_server,
             session_handle,
-            BackgroundEvent::UsbRestarting,
+            BackgroundEvent::UsbRestarting { reason },
         )
         .await
     }
@@ -340,12 +341,13 @@ impl CredentialPortalBackend {
         &self,
         #[zbus(object_server)] object_server: &ObjectServer,
         session_handle: ObjectPath<'_>,
+        reason: TransportRestartReason,
         _options: NotifyNfcRestartingOptions,
     ) -> fdo::Result<()> {
         self.notify_state_changed(
             object_server,
             session_handle,
-            BackgroundEvent::NfcRestarting,
+            BackgroundEvent::NfcRestarting { reason },
         )
         .await
     }
@@ -376,14 +378,9 @@ impl CredentialPortalBackend {
             BACKGROUND_EVENT_ERROR_TIMED_OUT => Ok(BackgroundEvent::ErrorTimedOut),
             BACKGROUND_EVENT_ERROR_CANCELLED => Ok(BackgroundEvent::ErrorCancelled),
             BACKGROUND_EVENT_ERROR_AUTHENTICATOR => Ok(BackgroundEvent::ErrorAuthenticator),
-            BACKGROUND_EVENT_ERROR_NO_CREDENTIALS => Ok(BackgroundEvent::ErrorNoCredentials),
             BACKGROUND_EVENT_ERROR_CREDENTIAL_EXCLUDED => {
                 Ok(BackgroundEvent::ErrorCredentialExcluded)
             }
-            BACKGROUND_EVENT_ERROR_PIN_ATTEMPTS_EXHAUSTED => {
-                Ok(BackgroundEvent::ErrorPinAttemptsExhausted)
-            }
-            BACKGROUND_EVENT_ERROR_PIN_NOT_SET => Ok(BackgroundEvent::ErrorPinNotSet),
             _ => Err(fdo::Error::Failed("Unknown error code".to_string())),
         }?;
         self.notify_state_changed(object_server, session_handle, error_event)
@@ -645,8 +642,9 @@ impl CeremonyObject {
                     name: self.ui_context.app_display_name.clone(),
                     pid: self.ui_context.app_pid,
                 },
-                initial_devices: self.ui_context.devices.clone(),
+                initial_transports: self.ui_context.transports.clone(),
                 window_handle: self.ui_context.parent_window.clone(),
+                activation_token: activation_token(&self.ui_context.options),
             },
             Arc::new(AsyncMutex::new(flow_control_client)),
             cancel_rx,
@@ -807,5 +805,42 @@ impl CeremonySession {
             }
             Err(err) => Err(err),
         }
+    }
+}
+
+/// Returns the activation token from the request options, ignoring an empty
+/// string, which some callers send when they have no token.
+fn activation_token(options: &PortalBackendOptions) -> Option<String> {
+    options
+        .activation_token
+        .as_ref()
+        .filter(|token| !token.is_empty())
+        .cloned()
+}
+
+#[cfg(test)]
+mod activation_token_tests {
+    use super::*;
+
+    fn options(token: Option<&str>) -> PortalBackendOptions {
+        PortalBackendOptions {
+            activation_token: token.map(str::to_string).into(),
+            top_origin: None.into(),
+            rp_id: None.into(),
+        }
+    }
+
+    #[test]
+    fn token_is_passed_through() {
+        assert_eq!(
+            activation_token(&options(Some("abc123"))).as_deref(),
+            Some("abc123")
+        );
+    }
+
+    #[test]
+    fn missing_or_empty_token_is_none() {
+        assert_eq!(activation_token(&options(None)), None);
+        assert_eq!(activation_token(&options(Some(""))), None);
     }
 }

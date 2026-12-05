@@ -10,7 +10,7 @@ use tokio_stream::StreamExt;
 use zbus::{
     Connection, MatchRule, MessageStream,
     fdo::{self, DBusProxy},
-    names::{OwnedUniqueName, WellKnownName},
+    names::{OwnedUniqueName, OwnedWellKnownName, WellKnownName},
     proxy,
     zvariant::{ObjectPath, Optional, OwnedFd, OwnedObjectPath},
 };
@@ -18,15 +18,14 @@ use zbus::{
 use credentialsd_common::model::{
     BACKGROUND_EVENT_ERROR_AUTHENTICATOR, BACKGROUND_EVENT_ERROR_CANCELLED,
     BACKGROUND_EVENT_ERROR_CREDENTIAL_EXCLUDED, BACKGROUND_EVENT_ERROR_INTERNAL,
-    BACKGROUND_EVENT_ERROR_NO_CREDENTIALS, BACKGROUND_EVENT_ERROR_PIN_ATTEMPTS_EXHAUSTED,
-    BACKGROUND_EVENT_ERROR_PIN_NOT_SET, BACKGROUND_EVENT_ERROR_TIMED_OUT, BackgroundEvent,
-    ClientPinEnteredOptions, Credential, CredentialSelectedOptions, Device,
-    DiscoveryRequestedOptions, NotifyHybridConnectedOptions, NotifyHybridConnectingOptions,
-    NotifyHybridRestartingOptions, NotifyHybridStartedOptions, NotifyNeedsPinOptions,
-    NotifyNeedsUserPresenceOptions, NotifyNeedsUserVerificationOptions, NotifyNfcConnectedOptions,
-    NotifyNfcRestartingOptions, NotifyPinNotSetOptions, NotifySelectingCredentialOptions,
-    NotifyUsbConnectedOptions, NotifyUsbRestartingOptions, Operation, PinNotSetError,
-    PortalBackendOptions, SetDevicePinOptions, UserInteractedEvent, WindowHandle,
+    BACKGROUND_EVENT_ERROR_TIMED_OUT, BackgroundEvent, ClientPinEnteredOptions, Credential,
+    CredentialSelectedOptions, DiscoveryRequestedOptions, NotifyHybridConnectedOptions,
+    NotifyHybridConnectingOptions, NotifyHybridRestartingOptions, NotifyHybridStartedOptions,
+    NotifyNeedsPinOptions, NotifyNeedsUserPresenceOptions, NotifyNeedsUserVerificationOptions,
+    NotifyNfcConnectedOptions, NotifyNfcRestartingOptions, NotifyPinNotSetOptions,
+    NotifySelectingCredentialOptions, NotifyUsbConnectedOptions, NotifyUsbRestartingOptions,
+    Operation, PinNotSetError, PortalBackendOptions, SetDevicePinOptions, Transport,
+    TransportRestartReason, UserInteractedEvent, WindowHandle,
 };
 
 /// Used by the credential service to control the UI.
@@ -39,7 +38,7 @@ pub trait UiController {
         parent_window: Option<WindowHandle>,
         origin: String,
         r#type: Operation,
-        devices: Vec<Device>,
+        transports: Vec<Transport>,
         app_id: String,
         app_pid: u32,
         options: PortalBackendOptions,
@@ -61,7 +60,7 @@ trait UiControlService {
         parent_window: Optional<WindowHandle>,
         origin: String,
         r#type: Operation,
-        devices: Vec<Device>,
+        transports: Vec<Transport>,
         app_id: String,
         app_pid: u32,
         options: PortalBackendOptions,
@@ -153,6 +152,7 @@ trait UiControlService {
     async fn notify_hybrid_restarting(
         &self,
         session_handle: ObjectPath<'_>,
+        reason: TransportRestartReason,
         _options: NotifyHybridRestartingOptions,
     ) -> fdo::Result<()>;
 
@@ -160,6 +160,7 @@ trait UiControlService {
     async fn notify_usb_restarting(
         &self,
         session_handle: ObjectPath<'_>,
+        reason: TransportRestartReason,
         _options: NotifyUsbRestartingOptions,
     ) -> fdo::Result<()>;
 
@@ -167,6 +168,7 @@ trait UiControlService {
     async fn notify_nfc_restarting(
         &self,
         session_handle: ObjectPath<'_>,
+        reason: TransportRestartReason,
         _options: NotifyNfcRestartingOptions,
     ) -> fdo::Result<()>;
 
@@ -321,26 +323,29 @@ impl Ceremony {
                     )
                     .await
             }
-            BackgroundEvent::HybridRestarting => {
+            BackgroundEvent::HybridRestarting { reason } => {
                 self.proxy
                     .notify_hybrid_restarting(
                         self.session_handle.as_ref(),
+                        reason,
                         NotifyHybridRestartingOptions {},
                     )
                     .await
             }
-            BackgroundEvent::UsbRestarting => {
+            BackgroundEvent::UsbRestarting { reason } => {
                 self.proxy
                     .notify_usb_restarting(
                         self.session_handle.as_ref(),
+                        reason,
                         NotifyUsbRestartingOptions {},
                     )
                     .await
             }
-            BackgroundEvent::NfcRestarting => {
+            BackgroundEvent::NfcRestarting { reason } => {
                 self.proxy
                     .notify_nfc_restarting(
                         self.session_handle.as_ref(),
+                        reason,
                         NotifyNfcRestartingOptions {},
                     )
                     .await
@@ -370,26 +375,8 @@ impl Ceremony {
                     .notify_error_occurred(self.session_handle.as_ref(), error)
                     .await
             }
-            BackgroundEvent::ErrorNoCredentials => {
-                let error = BACKGROUND_EVENT_ERROR_NO_CREDENTIALS;
-                self.proxy
-                    .notify_error_occurred(self.session_handle.as_ref(), error)
-                    .await
-            }
             BackgroundEvent::ErrorCredentialExcluded => {
                 let error = BACKGROUND_EVENT_ERROR_CREDENTIAL_EXCLUDED;
-                self.proxy
-                    .notify_error_occurred(self.session_handle.as_ref(), error)
-                    .await
-            }
-            BackgroundEvent::ErrorPinAttemptsExhausted => {
-                let error = BACKGROUND_EVENT_ERROR_PIN_ATTEMPTS_EXHAUSTED;
-                self.proxy
-                    .notify_error_occurred(self.session_handle.as_ref(), error)
-                    .await
-            }
-            BackgroundEvent::ErrorPinNotSet => {
-                let error = BACKGROUND_EVENT_ERROR_PIN_NOT_SET;
                 self.proxy
                     .notify_error_occurred(self.session_handle.as_ref(), error)
                     .await
@@ -423,11 +410,13 @@ trait CeremonySession {
 #[derive(Debug)]
 pub struct UiControlServiceClient {
     conn: Connection,
+    /// Backend to show the UI with; the default service if `None`.
+    backend: Option<OwnedWellKnownName>,
 }
 
 impl UiControlServiceClient {
-    pub fn new(conn: Connection) -> Self {
-        Self { conn }
+    pub fn new(conn: Connection, backend: Option<OwnedWellKnownName>) -> Self {
+        Self { conn, backend }
     }
 }
 
@@ -438,13 +427,25 @@ impl UiController for UiControlServiceClient {
         parent_window: Option<WindowHandle>,
         origin: String,
         r#type: Operation,
-        devices: Vec<Device>,
+        transports: Vec<Transport>,
         app_id: String,
         app_pid: u32,
         options: PortalBackendOptions,
     ) -> Result<Ceremony, Box<dyn Error>> {
         let (from_ui_tx, from_ui_rx) = mpsc::channel(32);
-        let backend_proxy = UiControlServiceProxy::new(&self.conn).await?;
+        let backend_proxy = match &self.backend {
+            Some(backend) => {
+                UiControlServiceProxy::builder(&self.conn)
+                    .destination(backend.clone())?
+                    .build()
+                    .await?
+            }
+            None => UiControlServiceProxy::new(&self.conn).await?,
+        };
+        tracing::debug!(
+            backend = %backend_proxy.as_ref().destination(),
+            "Launching UI"
+        );
         let dbus_proxy = DBusProxy::new(&self.conn).await?;
         // Calling `create_session()` below would activate the service automatically,
         // but we want to subscribe to UI-events before creating a session, and filter
@@ -459,7 +460,7 @@ impl UiController for UiControlServiceClient {
             Ok(sender) => sender,
             Err(fdo::Error::NameHasNoOwner(_)) => {
                 let service_name = WellKnownName::try_from(destination.clone())
-                    .expect("UiControl destination is a well-known name");
+                    .expect("UI backend destination is a well-known name");
                 dbus_proxy.start_service_by_name(service_name, 0).await?;
                 dbus_proxy.get_name_owner(destination).await?
             }
@@ -489,7 +490,7 @@ impl UiController for UiControlServiceClient {
                 parent_window.into(),
                 origin,
                 r#type,
-                devices,
+                transports,
                 app_id,
                 app_pid,
                 options,

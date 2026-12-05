@@ -14,13 +14,13 @@ use gtk::glib::{self, Bytes};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use qrcode::QrCode;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::config::{GETTEXT_PACKAGE, LOCALEDIR, RESOURCES_FILE};
 use application::CredentialsUi;
 
-use super::Transport;
 use super::{Credential, Device};
+use super::{Transport, TransportRestartReason};
 use super::{ViewEvent, ViewUpdate};
 
 use self::credential::CredentialObject;
@@ -48,6 +48,10 @@ mod imp {
 
         #[property(get, set)]
         pub hybrid_transport_available: RefCell<bool>,
+
+        /// USB or NFC; both live in the "Use your security key" section.
+        #[property(get, set)]
+        pub security_key_transport_available: RefCell<bool>,
 
         #[property(get, set)]
         pub credentials: RefCell<gtk::ListBox>,
@@ -88,6 +92,12 @@ mod imp {
         pub transport_restarting: RefCell<bool>,
 
         #[property(get, set)]
+        pub restart_message: RefCell<String>,
+
+        #[property(get, set)]
+        pub restart_message_visible: RefCell<bool>,
+
+        #[property(get, set)]
         pub start_setting_new_pin_visible: RefCell<bool>,
 
         #[property(get, set)]
@@ -118,7 +128,9 @@ impl ViewModel {
         {
             let tx = view_model.imp().tx.borrow();
             let tx = tx.as_ref().expect("tx to exist");
-            tx.send_blocking(ViewEvent::Initiated).unwrap();
+            if tx.send_blocking(ViewEvent::Initiated).is_err() {
+                warn!("Request ended before the UI started");
+            }
         }
 
         view_model
@@ -155,8 +167,8 @@ impl ViewModel {
                                     view_model.set_scan_qr_prompt(qr_prompt);
                                     view_model.set_activate_usb_prompt(usb_prompt);
                                 }
-                                ViewUpdate::SetDevices(devices) => {
-                                    view_model.update_devices(&devices)
+                                ViewUpdate::SetTransports(transports) => {
+                                    view_model.update_transports(&transports)
                                 }
                                 ViewUpdate::SetCredentials(credentials) => {
                                     view_model.update_credentials(&credentials)
@@ -243,12 +255,14 @@ impl ViewModel {
                                     ));
                                     view_model.set_qr_spinner_visible(false);
                                 }
-                                ViewUpdate::TransportRestarting => {
+                                ViewUpdate::TransportRestarting { message } => {
                                     // Signal the window to navigate back to start_page.
                                     // The transport will emit a fresh Init/Connected state
                                     // next, which will update the prompt and show the new
                                     // QR code or device-waiting UI from start_page.
                                     view_model.set_qr_spinner_visible(false);
+                                    view_model.set_restart_message(message);
+                                    view_model.set_restart_message_visible(true);
                                     view_model.set_transport_restarting(true);
                                 }
                                 ViewUpdate::Completed => {
@@ -277,15 +291,22 @@ impl ViewModel {
         ));
     }
 
-    fn update_devices(&self, devices: &[Device]) {
-        let hybrid_available = devices.iter().any(|dev| {
-            dev.transport == Transport::HybridLinked || dev.transport == Transport::HybridQr
-        });
+    fn update_transports(&self, transports: &[Transport]) {
+        let hybrid_available = transports.contains(&Transport::HybridQr)
+            || transports.contains(&Transport::HybridLinked);
+        let security_key_available =
+            transports.contains(&Transport::Usb) || transports.contains(&Transport::Nfc);
+        // A section that was shown is going away: its transport gave up mid-request.
+        if (self.hybrid_transport_available() && !hybrid_available)
+            || (self.security_key_transport_available() && !security_key_available)
+        {
+            self.set_restart_message(super::localized_transport_restart_reason(
+                &TransportRestartReason::TransportUnavailable,
+            ));
+            self.set_restart_message_visible(true);
+        }
         self.set_hybrid_transport_available(hybrid_available);
-        // TODO: This is called when a new credential source is available to show it in the UI.
-        // However, I believe in the current paradigm, we will know all available
-        // credential sources at the beginning of the request, so we won't need
-        // to update these during the request. We may be able to reomve this method altogether.
+        self.set_security_key_transport_available(security_key_available);
     }
 
     fn update_credentials(&self, credentials: &[Credential]) {
@@ -309,8 +330,8 @@ impl ViewModel {
                 .build();
             let icon = gtk::Image::builder().icon_name(icon_name).build();
             let mut display_label = credential.name().to_string();
-            if let Some(username) = credential.username() {
-                display_label += &format!(" ({username})");
+            if let Some(display_name) = credential.display_name() {
+                display_label += &format!(" ({display_name})");
             }
             let label = gtk::Label::builder().label(display_label).build();
             b.append(&icon);
@@ -325,7 +346,9 @@ impl ViewModel {
                 let id = button.widget_name().to_string();
                 let tx = tx.clone();
                 glib::spawn_future_local(async move {
-                    tx.send(ViewEvent::CredentialSelected(id)).await.unwrap();
+                    if tx.send(ViewEvent::CredentialSelected(id)).await.is_err() {
+                        warn!("Request ended before the credential selection was handled");
+                    }
                 });
             });
             button.into()
@@ -387,12 +410,17 @@ impl ViewModel {
 
     async fn send_event(&self, event: ViewEvent) {
         let tx = self.get_sender();
-        tx.send(event).await.unwrap();
+        if tx.send(event).await.is_err() {
+            // The request's event loop has ended, e.g. because the caller
+            // went away; the UI closes with it.
+            warn!("Request ended before the UI event was handled");
+        }
     }
 }
 
 pub fn start_gtk_app(
     parent_window: Option<WindowHandle>,
+    activation_token: Option<String>,
     tx_event: async_std::channel::Sender<ViewEvent>,
     rx_update: async_std::channel::Receiver<ViewUpdate>,
 ) {
@@ -409,7 +437,7 @@ pub fn start_gtk_app(
     let res = gio::Resource::load(RESOURCES_FILE).expect("Could not load gresource file");
     gio::resources_register(&res);
 
-    let app = CredentialsUi::new(parent_window, tx_event, rx_update);
+    let app = CredentialsUi::new(parent_window, activation_token, tx_event, rx_update);
     app.run();
 }
 

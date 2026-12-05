@@ -54,6 +54,7 @@ sequenceDiagram
 - (Gateway): Make `origin` and `type` a required method parameter.
 - (Gateway): Flatten nested D-Bus struct with `request_json` on CreateCredential and GetCredential
 - (Gateway): Remove Client Capabilities method from Gateway API until further notice.
+- (UI Controller): Renamed the `username` field of `Credential` to `display_name`, matching WebAuthn's `user.displayName`.
 
 ### Improvements
 
@@ -204,6 +205,7 @@ CreateCredentialRequest(
     IN options a{sv} {
         activation_token: s
         top_origin: s
+        ui_backend: s
         <type_specific_fields>
     },
     IN app_id s,
@@ -238,6 +240,21 @@ suffix, as defined by the [Public Suffix List][PSL].
 
 [web-origins]: https://html.spec.whatwg.org/multipage/browsers.html#concept-origin-tuple
 [PSL]: https://github.com/publicsuffix/list
+
+#### UI backend
+
+`options.ui_backend` is the D-Bus name of the
+`org.freedesktop.impl.portal.experimental.Credential` backend that shows the UI
+for this request, for example `org.freedesktop.impl.portal.desktop.gnome`.
+xdg-desktop-portal sets it to the backend chosen by the portal configuration
+(`portals.conf` and the `.portal` files); applications can't set it. If it is
+omitted or empty, the daemon uses `xyz.iinuwa.credentialsd.UiControl`. It must
+be a well-known name, otherwise the request is rejected.
+
+A backend such as a desktop's portal keeps its name for the whole session, so
+the daemon can't tell from the bus that its dialog was closed, only that the
+backend crashed. The backend must report a closed dialog itself, by sending
+`Closed` for the session.
 
 #### Credential Request Types
 
@@ -322,6 +339,7 @@ GetCredentialRequest (
     IN options a{sv} {
         activation_token: s
         top_origin: s
+        ui_backend: s
         <type_specific_fields>
         public_key: s
     },
@@ -341,8 +359,8 @@ there is no `type` field, and credential types are specified using the optional 
 
 #### Request Context
 
-The `GetCredential()` `origin` and `options.top_origin` have the same semantics and
-restrictions as in `CreateCredential()` described above.
+The `GetCredential()` `origin`, `options.top_origin` and `options.ui_backend` have
+the same semantics and restrictions as in `CreateCredential()` described above.
 
 When multiple credential types are specified, the request context applies to
 all credentials.
@@ -509,9 +527,6 @@ The device needs evidence of user presence (e.g. touch) to release the credentia
 
 ### BackgroundEvent::SelectingCredential
 
-> TODO: field names of Credential type are confusing: "name" is an ID, and
-> "username" is a name. We should flip them.
-
 Multiple credentials have been found and the user has to select which to use
 
 `tag`: `0x13`
@@ -521,8 +536,10 @@ Multiple credentials have been found and the user has to select which to use
 ```
 Credential [a{sv}] {
     id: string. An opaque ID referring to the credential on the device.
-    name: string. A human-readable identifier for the account.
-    username: string. A human-readable name for the account, intended for display. May be empty.
+    name: string. A human-readable identifier for the account, from the WebAuthn
+        `user.name` field, for example, "alice@example.com".
+    display_name: string. A human-readable name for the account, intended for
+        display, from the WebAuthn `user.displayName` field. May be empty.
 }
 ```
 
