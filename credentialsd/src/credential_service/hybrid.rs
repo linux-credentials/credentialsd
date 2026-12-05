@@ -345,7 +345,7 @@ async fn run_hybrid_ceremony(
                         },
                     )
                 }
-                CredentialRequest::GetPublicKeyCredentialRequest(get_request) => {
+                CredentialRequest::GetPublicKeyCredentialRequest((get_request, _)) => {
                     channel.webauthn_get_assertion(get_request).await.map(
                         |get_assertion_response| {
                             CredentialResponse::from_get_assertion(

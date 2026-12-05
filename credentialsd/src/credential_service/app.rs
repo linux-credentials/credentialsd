@@ -3,9 +3,9 @@ use std::sync::Arc;
 use async_stream::stream;
 use futures::Stream;
 use libwebauthn::{
-    Transport,
-    ops::webauthn::{MakeCredentialResponse, MakeCredentialsResponseUnsignedExtensions},
-    proto::ctap2::Ctap2AttestationStatement,
+    fido::{AuthenticatorData, AuthenticatorDataFlags},
+    ops::webauthn::Assertion,
+    proto::ctap2::{Ctap2PublicKeyCredentialDescriptor, Ctap2PublicKeyCredentialUserEntity},
 };
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -18,7 +18,10 @@ use credentialsd_common::model::{BackgroundEvent, TransportRestartReason};
 
 use crate::{
     credential_service::CredentialServiceError,
-    model::{CredentialRequest, CredentialResponse, MakeCredentialResponseInternal},
+    model::{
+        CredentialRequest, CredentialResponse, GetAssertionResponseInternal,
+        MakeCredentialResponseInternal,
+    },
 };
 
 pub(crate) trait AppHandler {
@@ -65,21 +68,10 @@ impl InMemoryAppHandler {
                     break;
                 }
                 state = new_state;
-                /*
-                let fut = async move {
-                    let new_state = match *state {
-                        AppState::Idle => {
-                            AppState::Waiting { selector_tx };
-                        }
-                        AppState::Waiting { selector_tx } => todo!(),
-                        AppState::Completed => todo!(),
-                        AppState::Failed(credential_service_error) => todo!(),
-                        AppState::Restarting(transport_restart_reason) => todo!(),
-                    };
-                    *state = new_state;
-                };
-                cancellation_token.run_until_cancelled(fut);
-                */
+                match state {
+                    AppStateInternal::Completed(_) | AppStateInternal::Failed(_) => break,
+                    _ => {}
+                }
             }
         });
     }
@@ -145,7 +137,7 @@ async fn tick(
         }
         AppStateInternal::Completed(_) => state.clone(),
         AppStateInternal::Failed(_) => state.clone(),
-        AppStateInternal::Restarting(_) => state.clone(),
+        AppStateInternal::Restarting(_) => AppStateInternal::Idle,
     }
 }
 
@@ -154,7 +146,8 @@ async fn call_proxy(
     id: &str,
     request: &CredentialRequest,
 ) -> Result<CredentialResponse, CredentialManagerError> {
-    let proxy = CredentialManager1Proxy::new(connection, id)
+    let service_name = id.strip_suffix(".desktop").unwrap_or(id);
+    let proxy = CredentialManager1Proxy::new(connection, service_name)
         .await
         .map_err(|err| {
             tracing::error!(%id, %err, "Failed to create proxy to app for request");
@@ -189,7 +182,75 @@ async fn call_proxy(
                 Box::new(make_credential_response),
             ));
         }
-        CredentialRequest::GetPublicKeyCredentialRequest(get_assertion_request) => todo!(),
+        CredentialRequest::GetPublicKeyCredentialRequest((get_assertion_request, request_json)) => {
+            // The backend is required to show user consent, so we assume it here.
+            let user_consented = true;
+            let response = proxy
+                .get_public_key_credential(
+                    request_json.to_string(),
+                    get_assertion_request.client_data_hash(),
+                    get_assertion_request.origin.clone(),
+                    GetPublicKeyCredentialOptions { user_consented },
+                )
+                .await?;
+            // TODO: return transports from authenticator. Should we do this
+            // per-request, or at hte authenticator level, e.g. in the .desktop
+            // file like Windows?
+            let transports = vec!["internal".to_string(), "hybrid".to_string()];
+            let authenticator_attachment = "platform".to_string();
+            // TODO: fake it till you make it
+            // TODO: libwebauthn needs an Internal variant, or we need to use our own here.
+            if response.authenticator_data.len() < 37 {
+                tracing::error!("Invalid authenticator data received from app, too short");
+                return Err(CredentialManagerError::Failed);
+            }
+            let get_assertion_response = GetAssertionResponseInternal::new(
+                Assertion {
+                    credential_id: Some(Ctap2PublicKeyCredentialDescriptor {
+                        id: response.credential_id.into(),
+                        r#type: libwebauthn::proto::ctap2::Ctap2PublicKeyCredentialType::PublicKey,
+                        transports: None,
+                    }),
+                    authenticator_data: AuthenticatorData {
+                        rp_id_hash: response
+                            .authenticator_data
+                            .split_at(32)
+                            .0
+                            .try_into()
+                            .expect("length checked above"),
+                        flags: AuthenticatorDataFlags::from_bits(response.authenticator_data[32])
+                            .ok_or_else(
+                            || {
+                                let flags = response.authenticator_data[32];
+                                tracing::error!(%flags, "Invalid flag bits set in authenticator data received from app");
+                                CredentialManagerError::Failed
+                            })?,
+                        // TODO: Support counters?
+                        signature_count: 0,
+                        attested_credential: None,
+                        // TODO: support extensions
+                        extensions: None,
+                        raw: Some(response.authenticator_data.clone()),
+                    },
+                    signature: response.signature,
+                    user: Some(Ctap2PublicKeyCredentialUserEntity {
+                        id: response.user_handle.into(),
+                        name: None,
+                        display_name: None,
+                    }),
+                    // TODO: Do we want this?
+                    credentials_count: None,
+                    user_selected: None,
+                    unsigned_extensions_output: None,
+                    // libwebauthn doesn't have Internal.
+                    transport: None,
+                },
+                authenticator_attachment,
+            );
+            return Ok(CredentialResponse::GetPublicKeyCredentialResponse(
+                Box::new(get_assertion_response),
+            ));
+        }
     }
 }
 
@@ -210,7 +271,14 @@ impl AppHandler for InMemoryAppHandler {
 }
 
 #[derive(Debug, SerializeDict, Type)]
+#[zvariant(signature = "dict")]
 struct CreatePublicKeyCredentialOptions {
+    user_consented: bool,
+}
+
+#[derive(Debug, SerializeDict, Type)]
+#[zvariant(signature = "dict")]
+struct GetPublicKeyCredentialOptions {
     user_consented: bool,
 }
 
@@ -218,6 +286,16 @@ struct CreatePublicKeyCredentialOptions {
 #[zvariant(signature = "dict")]
 struct CreateCredentialResponse {
     attestation_object: Vec<u8>,
+    extensions: Option<String>,
+}
+
+#[derive(Debug, DeserializeDict, Type)]
+#[zvariant(signature = "dict")]
+struct GetCredentialResponse {
+    credential_id: Vec<u8>,
+    authenticator_data: Vec<u8>,
+    signature: Vec<u8>,
+    user_handle: Vec<u8>,
     extensions: Option<String>,
 }
 
@@ -243,6 +321,14 @@ trait CredentialManager1 {
         origin: String,
         options: CreatePublicKeyCredentialOptions,
     ) -> Result<CreateCredentialResponse, CredentialManagerError>;
+
+    async fn get_public_key_credential(
+        &self,
+        request_json: String,
+        client_data_hash: Vec<u8>,
+        origin: String,
+        options: GetPublicKeyCredentialOptions,
+    ) -> Result<GetCredentialResponse, CredentialManagerError>;
 }
 
 // this exists to prevent making AppStateInternal type public to the whole crate.
@@ -343,7 +429,7 @@ impl From<&AppState> for BackgroundEvent {
             }
             // Credential manager stopped for this request; the UI stops offering it.
             AppState::Failed(CredentialServiceError::UnrecoverableTransportError) => {
-                BackgroundEvent::UsbRestarting {
+                BackgroundEvent::AppRestarting {
                     reason: TransportRestartReason::TransportUnavailable,
                 }
             }

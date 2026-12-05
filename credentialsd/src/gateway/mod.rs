@@ -163,7 +163,7 @@ impl GatewayService {
     ) -> Result<GetCredentialResponse, WebAuthnError> {
         let request_environment = validate_request(&context)?;
 
-        if request.public_key.is_some() {
+        if let Some(public_key) = request.public_key.as_ref() {
             // Setup request
 
             // TODO: assert that RP ID is bound to origin:
@@ -179,8 +179,10 @@ impl GatewayService {
                         tracing::error!("Could not parse passkey assertion request: {e:?}");
                         WebAuthnError::TypeError
                     })?;
-            let cred_request =
-                CredentialRequest::GetPublicKeyCredentialRequest(get_cred_request.clone());
+            let cred_request = CredentialRequest::GetPublicKeyCredentialRequest((
+                get_cred_request.clone(),
+                public_key.request_json.clone(),
+            ));
 
             let response = self
                 .request_controller

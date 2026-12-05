@@ -453,7 +453,8 @@ impl<H: HybridHandler + Send, N: NfcHandler + Send, U: UsbHandler + Send> Manage
                     .string_list("Implements")
                     .iter()
                     .any(|s| s.as_str() == "xyz.iinuwa.credentialsd.CredentialManager1");
-                if has_credman_intent {
+                let is_activatable = app_info.boolean("DBusActivatable");
+                if has_credman_intent && is_activatable {
                     devices.push(Device {
                         id: id.to_string(),
                         transport: Transport::Internal,

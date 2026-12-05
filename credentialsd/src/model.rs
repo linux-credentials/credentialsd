@@ -6,7 +6,7 @@ use libwebauthn::ops::webauthn::{
 #[derive(Clone, Debug)]
 pub enum CredentialRequest {
     CreatePublicKeyCredentialRequest((MakeCredentialRequest, String)),
-    GetPublicKeyCredentialRequest(GetAssertionRequest),
+    GetPublicKeyCredentialRequest((GetAssertionRequest, String)),
 }
 
 impl CredentialRequest {
@@ -20,21 +20,21 @@ impl CredentialRequest {
     pub fn relying_party_id(&self) -> &str {
         match self {
             Self::CreatePublicKeyCredentialRequest(r) => r.0.relying_party.id.as_str(),
-            Self::GetPublicKeyCredentialRequest(r) => r.relying_party_id.as_str(),
+            Self::GetPublicKeyCredentialRequest(r) => r.0.relying_party_id.as_str(),
         }
     }
 
     pub fn origin(&self) -> &str {
         match self {
             Self::CreatePublicKeyCredentialRequest(r) => r.0.origin.as_str(),
-            Self::GetPublicKeyCredentialRequest(r) => r.origin.as_str(),
+            Self::GetPublicKeyCredentialRequest(r) => r.0.origin.as_str(),
         }
     }
 
     pub fn top_origin(&self) -> Option<&str> {
         match self {
             Self::CreatePublicKeyCredentialRequest(r) => r.0.top_origin.as_deref(),
-            Self::GetPublicKeyCredentialRequest(r) => r.top_origin.as_deref(),
+            Self::GetPublicKeyCredentialRequest(r) => r.0.top_origin.as_deref(),
         }
     }
 }

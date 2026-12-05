@@ -507,7 +507,7 @@ async fn handle_events(
                             .map(|response| {
                                 UsbUvMessage::ReceivedCredentials(Box::new(response.into()))
                             }),
-                        CredentialRequest::GetPublicKeyCredentialRequest(get_cred_request) => {
+                        CredentialRequest::GetPublicKeyCredentialRequest((get_cred_request, _)) => {
                             channel
                                 .webauthn_get_assertion(get_cred_request)
                                 .await
