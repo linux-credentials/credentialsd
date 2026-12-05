@@ -95,13 +95,8 @@ impl CredentialPortalBackend {
         .await?;
 
         let app_display_name = DesktopAppInfo::new(&format!("{app_id}.desktop"))
-            .ok_or_else(|| {
-                fdo::Error::Failed(format!(
-                    "Failed to retrieve app name for {app_id}: Could not find desktop file"
-                ))
-            })?
-            .display_name()
-            .to_string();
+            .map(|info| info.display_name().to_string())
+            .unwrap_or_else(|| app_id.clone());
 
         let ui_context = UiContext {
             parent_window: parent_window.into(),
