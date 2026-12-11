@@ -27,10 +27,12 @@ impl TryFrom<&Origin> for LibwebauthnOrigin {
 
     fn try_from(value: &Origin) -> Result<Self, Self::Error> {
         match value {
-            Origin::Https { .. } => value.to_string().parse().map_err(|err| {
-                tracing::info!("Cannot convert origin to libwebauthn Origin: {err}");
-                WebAuthnError::SecurityError
-            }),
+            Origin::Https { .. } | Origin::Http { .. } => {
+                value.to_string().parse().map_err(|err| {
+                    tracing::info!("Cannot convert origin to libwebauthn Origin: {err}");
+                    WebAuthnError::SecurityError
+                })
+            }
             // TODO: AppId support is being removed.
             Origin::AppId(_) => unimplemented!("AppId origins are not supported"),
         }

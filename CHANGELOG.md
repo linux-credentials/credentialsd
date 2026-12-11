@@ -13,6 +13,7 @@
 - ui: Display restart reason in case of premature failure
 - daemon: Stop retrying a transport after 5 consecutive failures before user interaction; other transports keep running.
 - daemon: Show the UI through the backend that xdg-desktop-portal selects, passed in the new `ui_backend` option
+- daemon: Accept `http://localhost` (any port) as the origin of privileged clients, as WebAuthn allows, so that browsers can use WebAuthn on local development servers. Other plain-HTTP hosts are still rejected (#277)
 - daemon: Treat Debian's Firefox ESR (app ID `firefox-esr`) as a privileged client, like the other Firefox builds
 - daemon: Treat some WebKitGTK browsers (GNOME Web/Epiphany, Eolie, and Wig) as privileged clients
 - build: Build the Rust code with Cargo's release profile again when Meson's `profile` is `release`. Since 0.4.0 it was built in debug mode.
