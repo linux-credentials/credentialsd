@@ -406,16 +406,9 @@ fn check_origin_from_privileged_client(
 ) -> Result<NavigationContext, WebAuthnError> {
     match (origin, top_origin) {
         (origin @ Origin::Https { .. }, None) => Ok(NavigationContext::SameOrigin(origin.clone())),
-        (origin @ Origin::Https { .. }, Some(top_origin @ Origin::Https { .. })) => {
-            if origin == top_origin {
-                Ok(NavigationContext::SameOrigin(origin.clone()))
-            } else {
-                Ok(NavigationContext::CrossOrigin((
-                    origin.clone(),
-                    top_origin.clone(),
-                )))
-            }
-        }
+        (origin @ Origin::Https { .. }, Some(top_origin @ Origin::Https { .. })) => Ok(
+            NavigationContext::CrossOrigin((origin.clone(), top_origin.clone())),
+        ),
         _ => {
             tracing::warn!("Caller requested non-HTTPS schemed origin, which is not supported.");
             Err(WebAuthnError::SecurityError)
@@ -583,6 +576,34 @@ mod test {
             check_same_origin("https://example.com"),
             Ok(NavigationContext::SameOrigin(Origin::Https { host, .. })) if host == "example.com"
         ))
+    }
+
+    #[test]
+    fn test_populated_top_origin_is_cross_origin() {
+        let origin: Origin = "https://example.com".parse().unwrap();
+        let top_origin: Origin = "https://acme.com".parse().unwrap();
+        let ctx = check_origin_from_privileged_client(&origin, Some(&top_origin)).unwrap();
+        assert!(matches!(
+            ctx,
+            NavigationContext::CrossOrigin((
+                Origin::Https { host, .. },
+                Origin::Https { host: top_host, ..})
+            ) if host == "example.com" && top_host == "acme.com"
+        ));
+    }
+
+    #[test]
+    fn test_identical_origin_and_top_origin_is_cross_origin() {
+        let origin = "https://example.com".parse().unwrap();
+        let top_origin = Some("https://example.com".parse().unwrap());
+        let ctx = check_origin_from_privileged_client(&origin, top_origin.as_ref()).unwrap();
+        assert!(matches!(
+            ctx,
+            NavigationContext::CrossOrigin((
+                Origin::Https { host, .. },
+                Origin::Https { host: top_host, ..}
+            )) if host == "example.com" && top_host == "example.com"
+        ));
     }
 
     #[test]
