@@ -405,12 +405,12 @@ fn check_origin_from_privileged_client(
     top_origin: Option<&Origin>,
 ) -> Result<NavigationContext, WebAuthnError> {
     match (origin, top_origin) {
-        (origin @ (Origin::Https { .. } | Origin::Http { .. }), None) => {
+        (origin @ (Origin::Https { .. } | Origin::HttpLocalhost { .. }), None) => {
             Ok(NavigationContext::SameOrigin(origin.clone()))
         }
         (
-            origin @ (Origin::Https { .. } | Origin::Http { .. }),
-            Some(top_origin @ (Origin::Https { .. } | Origin::Http { .. })),
+            origin @ (Origin::Https { .. } | Origin::HttpLocalhost { .. }),
+            Some(top_origin @ (Origin::Https { .. } | Origin::HttpLocalhost { .. })),
         ) => Ok(NavigationContext::CrossOrigin((
             origin.clone(),
             top_origin.clone(),

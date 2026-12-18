@@ -27,7 +27,7 @@ impl TryFrom<&Origin> for LibwebauthnOrigin {
 
     fn try_from(value: &Origin) -> Result<Self, Self::Error> {
         match value {
-            Origin::Https { .. } | Origin::Http { .. } => {
+            Origin::Https { .. } | Origin::HttpLocalhost { .. } => {
                 value.to_string().parse().map_err(|err| {
                     tracing::info!("Cannot convert origin to libwebauthn Origin: {err}");
                     WebAuthnError::SecurityError

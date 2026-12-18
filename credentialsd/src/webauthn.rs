@@ -59,7 +59,7 @@ pub(crate) enum Origin {
         port: Option<u16>,
     },
     /// `http://localhost`, the only plain-HTTP origin WebAuthn allows.
-    Http {
+    HttpLocalhost {
         port: Option<u16>,
     },
     AppId(AppId),
@@ -74,7 +74,7 @@ impl Display for Origin {
                     write!(f, ":{port}")?;
                 }
             }
-            Origin::Http { port } => {
+            Origin::HttpLocalhost { port } => {
                 write!(f, "http://localhost")?;
                 if let Some(port) = port {
                     write!(f, ":{port}")?;
@@ -98,7 +98,7 @@ impl TryFrom<&Origin> for RelyingPartyId {
             Origin::Https { host, .. } => {
                 RelyingPartyId::try_from(host.as_str()).map_err(|_| OriginParseError::Host)
             }
-            Origin::Http { .. } => {
+            Origin::HttpLocalhost { .. } => {
                 RelyingPartyId::try_from("localhost").map_err(|_| OriginParseError::Host)
             }
             Origin::AppId(_) => Err(OriginParseError::Scheme),
@@ -152,7 +152,7 @@ impl FromStr for Origin {
             let Ok(port) = port_candidate.map(|p| p.parse()).transpose() else {
                 return Err(OriginParseError::Port);
             };
-            Ok(Origin::Http { port })
+            Ok(Origin::HttpLocalhost { port })
         } else if let Some(app_id_candidate) = s.strip_prefix("app:") {
             let app_id = app_id_candidate
                 .parse()
@@ -209,9 +209,9 @@ mod tests {
     #[test]
     fn test_origin_parse_http_localhost_succeeds() {
         let origin: Origin = "http://LocalHost".parse().unwrap();
-        assert_eq!(Origin::Http { port: None }, origin);
+        assert_eq!(Origin::HttpLocalhost { port: None }, origin);
         let origin: Origin = "http://localhost:8080".parse().unwrap();
-        assert_eq!(Origin::Http { port: Some(8080) }, origin);
+        assert_eq!(Origin::HttpLocalhost { port: Some(8080) }, origin);
         assert_eq!("http://localhost:8080", origin.to_string());
     }
 
