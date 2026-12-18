@@ -13,16 +13,20 @@
 - ui: Display restart reason in case of premature failure
 - daemon: Stop retrying a transport after 5 consecutive failures before user interaction; other transports keep running.
 - daemon: Show the UI through the backend that xdg-desktop-portal selects, passed in the new `ui_backend` option
-- daemon: Accept `http://localhost` (any port) as the origin of privileged clients, as WebAuthn allows, so that browsers can use WebAuthn on local development servers. Other plain-HTTP hosts are still rejected (#277)
+- daemon: Accept `http://localhost` (any port) as the origin or top origin for privileged clients. Other plain-HTTP hosts are still rejected (#277)
 - daemon: Treat Debian's Firefox ESR (app ID `firefox-esr`) as a privileged client, like the other Firefox builds
+- daemon: Treat some WebKitGTK browsers (GNOME Web/Epiphany, Eolie, and Wig) as privileged clients
 - build: Build the Rust code with Cargo's release profile again when Meson's `profile` is `release`. Since 0.4.0 it was built in debug mode.
+- build: Don't require libadwaita by default
 - daemon: Only read `CREDSD_TRUSTED_CALLERS` and `CREDSD_TRUSTED_APP_IDS` when built with `-Denable_trusted_client_overrides=true`, instead of in every debug build. Since 0.4.0's release builds were debug builds, they read these variables too.
 - daemon: Build the list of devices offered to the user from libwebauthn's `available_transports()`, the same source discovery uses (#32)
 - daemon: Allow clients to cancel requests through xdg-desktop-portal.
 - daemon: Cancel a request when the client that started it disconnects, e.g. because it crashed (#274)
+- daemon: Always mark request as cross-origin if top origin is set
 - ui: Pass the caller's activation token to the compositor when showing the dialog, so it can take focus when the requesting window is in the background (#152)
 - ui: Disable core dumps for the UI process, which handles typed PINs. Build with `-Denable_core_dumps=true` to allow them for debugging (#209)
 - ui: Don't crash when a request ends while the UI is still sending it events, e.g. because the caller disconnected right after starting it
+- ui: Tell the user when they enter a PIN that was already tried for the current PIN prompt, instead of sending it again. Tried PINs are kept as fixed-size SHA-256 hashes in locked memory excluded from core dumps, and wiped as soon as the prompt ends (#209)
 
 # 0.4.0 [2026-11-05]
 

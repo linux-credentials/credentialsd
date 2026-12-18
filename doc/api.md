@@ -227,18 +227,18 @@ CredentialType[s] [
 
 > TODO: Define methods for safe comparison of hosts Punycode origins.
 
-`origin` and `options.top_origin` define the request context. `origin` is required. A
-request is considered to be a cross-origin request if `options.top_origin` is
-specified. For certain credentials, cross-origin requests are not allowed and
-will be denied.
+`origin` and `options.top_origin` define the request context. `origin` is required.
+If a privileged client specifies `options.top_origin`, the request is cross-origin
+even when the two origins are identical. For certain credentials, cross-origin
+requests are not allowed and will be denied.
 
-At this time, only [web origins][web-origins] with HTTPS schemes are permitted
-for the `origin`, for example, `https://example.com`, as well as `http://localhost`
-with any port, as allowed by WebAuthn. No Unicode characters or Punyode are
+For both `origin` and `options.top_origin`, privileged clients may use HTTPS
+[web origins][web-origins] such as `https://example.com`. WebAuthn also permits
+`http://localhost` with any port. No Unicode characters or Punycode are
 currently permitted.
 
-The origin must be a registrable domain, not a top-level domain nor a public
-suffix, as defined by the [Public Suffix List][PSL].
+Except for `localhost`, the host must be a registrable domain as defined by
+the [Public Suffix List][PSL].
 
 [web-origins]: https://html.spec.whatwg.org/multipage/browsers.html#concept-origin-tuple
 [PSL]: https://github.com/publicsuffix/list

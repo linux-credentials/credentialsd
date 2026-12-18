@@ -373,6 +373,12 @@ fn check_origin_from_app(
             // Debian's Firefox ESR, launched from firefox-esr.desktop
             "firefox-esr",
             "xyz.iinuwa.credentialsd.DemoCredentialsUi",
+            // WPE/WebKitGTK browsers
+            "org.gnome.Epiphany",
+            "org.gnome.Epiphany.Devel",
+            "org.gnome.Epiphany.Canary",
+            "org.gnome.Eolie",
+            "com.igalia.wig",
         ];
         let mut privileged = trusted_clients.contains(&app_id.as_ref());
         if !privileged
@@ -405,18 +411,12 @@ fn check_origin_from_privileged_client(
         (
             origin @ (Origin::Https { .. } | Origin::Http { .. }),
             Some(top_origin @ (Origin::Https { .. } | Origin::Http { .. })),
-        ) => {
-            if origin == top_origin {
-                Ok(NavigationContext::SameOrigin(origin.clone()))
-            } else {
-                Ok(NavigationContext::CrossOrigin((
-                    origin.clone(),
-                    top_origin.clone(),
-                )))
-            }
-        }
+        ) => Ok(NavigationContext::CrossOrigin((
+            origin.clone(),
+            top_origin.clone(),
+        ))),
         _ => {
-            tracing::warn!("Caller requested non-HTTPS schemed origin, which is not supported.");
+            tracing::warn!("Caller requested an unsupported origin or top origin.");
             Err(WebAuthnError::SecurityError)
         }
     }
@@ -607,25 +607,22 @@ mod test {
     }
 
     #[test]
-    fn test_http_localhost_with_same_top_origin_is_same_origin() {
-        assert!(matches!(
-            check_cross_origin("http://localhost:8080", "http://localhost:8080"),
-            Ok(NavigationContext::SameOrigin(o)) if o.to_string() == "http://localhost:8080"
-        ));
-    }
-
-    #[test]
-    fn test_http_localhost_with_different_top_origin_is_cross_origin() {
-        assert!(matches!(
-            check_cross_origin("https://example.com", "http://localhost:8080"),
-            Ok(NavigationContext::CrossOrigin((o, top)))
-                if o.to_string() == "https://example.com"
-                    && top.to_string() == "http://localhost:8080"
-        ));
-        assert!(matches!(
-            check_cross_origin("http://localhost:8080", "http://localhost:9090"),
-            Ok(NavigationContext::CrossOrigin(_))
-        ));
+    fn test_http_localhost_with_top_origin_is_cross_origin() {
+        for (origin, top_origin) in [
+            ("http://localhost:8080", "http://localhost:8080"),
+            ("http://localhost:8080", "http://localhost:9090"),
+            ("http://localhost", "https://example.com"),
+            ("https://example.com", "http://localhost:8080"),
+        ] {
+            assert!(
+                matches!(
+                    check_cross_origin(origin, top_origin),
+                    Ok(NavigationContext::CrossOrigin((o, top)))
+                        if o.to_string() == origin && top.to_string() == top_origin
+                ),
+                "{origin} with top origin {top_origin} should be a cross-origin request"
+            );
+        }
     }
 
     #[test]
@@ -644,6 +641,34 @@ mod test {
                 "{origin} should not be accepted as an origin"
             );
         }
+    }
+
+    #[test]
+    fn test_populated_top_origin_is_cross_origin() {
+        let origin: Origin = "https://example.com".parse().unwrap();
+        let top_origin: Origin = "https://acme.com".parse().unwrap();
+        let ctx = check_origin_from_privileged_client(&origin, Some(&top_origin)).unwrap();
+        assert!(matches!(
+            ctx,
+            NavigationContext::CrossOrigin((
+                Origin::Https { host, .. },
+                Origin::Https { host: top_host, ..})
+            ) if host == "example.com" && top_host == "acme.com"
+        ));
+    }
+
+    #[test]
+    fn test_identical_origin_and_top_origin_is_cross_origin() {
+        let origin = "https://example.com".parse().unwrap();
+        let top_origin = Some("https://example.com".parse().unwrap());
+        let ctx = check_origin_from_privileged_client(&origin, top_origin.as_ref()).unwrap();
+        assert!(matches!(
+            ctx,
+            NavigationContext::CrossOrigin((
+                Origin::Https { host, .. },
+                Origin::Https { host: top_host, ..}
+            )) if host == "example.com" && top_host == "example.com"
+        ));
     }
 
     #[test]
