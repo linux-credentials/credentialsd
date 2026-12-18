@@ -405,12 +405,18 @@ fn check_origin_from_privileged_client(
     top_origin: Option<&Origin>,
 ) -> Result<NavigationContext, WebAuthnError> {
     match (origin, top_origin) {
-        (origin @ Origin::Https { .. }, None) => Ok(NavigationContext::SameOrigin(origin.clone())),
-        (origin @ Origin::Https { .. }, Some(top_origin @ Origin::Https { .. })) => Ok(
-            NavigationContext::CrossOrigin((origin.clone(), top_origin.clone())),
-        ),
+        (origin @ (Origin::Https { .. } | Origin::HttpLocalhost { .. }), None) => {
+            Ok(NavigationContext::SameOrigin(origin.clone()))
+        }
+        (
+            origin @ (Origin::Https { .. } | Origin::HttpLocalhost { .. }),
+            Some(top_origin @ (Origin::Https { .. } | Origin::HttpLocalhost { .. })),
+        ) => Ok(NavigationContext::CrossOrigin((
+            origin.clone(),
+            top_origin.clone(),
+        ))),
         _ => {
-            tracing::warn!("Caller requested non-HTTPS schemed origin, which is not supported.");
+            tracing::warn!("Caller requested an unsupported origin or top origin.");
             Err(WebAuthnError::SecurityError)
         }
     }
@@ -576,6 +582,65 @@ mod test {
             check_same_origin("https://example.com"),
             Ok(NavigationContext::SameOrigin(Origin::Https { host, .. })) if host == "example.com"
         ))
+    }
+
+    fn check_cross_origin(
+        origin: &str,
+        top_origin: &str,
+    ) -> Result<NavigationContext, WebAuthnError> {
+        let origin = origin.parse().unwrap();
+        let top_origin = top_origin.parse().unwrap();
+        check_origin_from_privileged_client(&origin, Some(&top_origin))
+    }
+
+    #[test]
+    fn test_http_localhost_origin_returns_success() {
+        for origin in ["http://localhost", "http://localhost:8080"] {
+            assert!(
+                matches!(
+                    check_same_origin(origin),
+                    Ok(NavigationContext::SameOrigin(o)) if o.to_string() == origin
+                ),
+                "{origin} should be a same-origin request"
+            );
+        }
+    }
+
+    #[test]
+    fn test_http_localhost_with_top_origin_is_cross_origin() {
+        for (origin, top_origin) in [
+            ("http://localhost:8080", "http://localhost:8080"),
+            ("http://localhost:8080", "http://localhost:9090"),
+            ("http://localhost", "https://example.com"),
+            ("https://example.com", "http://localhost:8080"),
+        ] {
+            assert!(
+                matches!(
+                    check_cross_origin(origin, top_origin),
+                    Ok(NavigationContext::CrossOrigin((o, top)))
+                        if o.to_string() == origin && top.to_string() == top_origin
+                ),
+                "{origin} with top origin {top_origin} should be a cross-origin request"
+            );
+        }
+    }
+
+    #[test]
+    fn test_http_origin_for_other_hosts_is_rejected() {
+        for origin in [
+            "http://example.com",
+            "http://localhost.evil.com",
+            "http://evil.localhost",
+            "http://127.0.0.1",
+            "http://[::1]",
+            "http://localhost:80a",
+            "http://localhost/",
+        ] {
+            assert!(
+                origin.parse::<Origin>().is_err(),
+                "{origin} should not be accepted as an origin"
+            );
+        }
     }
 
     #[test]
