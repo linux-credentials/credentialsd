@@ -39,7 +39,10 @@ impl InProcessNfcHandler {
     async fn process_idle_waiting(
         cancellation: &CancellationToken,
     ) -> Result<NfcStateInternal, CredentialServiceError> {
-        let list_device_fut = libwebauthn::transport::nfc::get_nfc_device();
+        let list_device_fut = async {
+            let _libnfc = super::LIBNFC.lock().await;
+            libwebauthn::transport::nfc::get_nfc_device().await
+        };
         let Some(result) = cancellation.run_until_cancelled(list_device_fut).await else {
             tracing::debug!("NFC idle polling cancelled");
             return Err(CredentialServiceError::NonTerminatingCancellation);
@@ -347,12 +350,16 @@ async fn handle_events(
     cancellation: CancellationToken,
 ) {
     let device_debug = device.to_string();
-    match device
-        .channel(ChannelSettings {
-            persistent_token_store: Some(super::persistent_token_store()),
-        })
-        .await
-    {
+    // Opening the channel opens the reader with libnfc.
+    let channel = {
+        let _libnfc = super::LIBNFC.lock().await;
+        device
+            .channel(ChannelSettings {
+                persistent_token_store: Some(super::persistent_token_store()),
+            })
+            .await
+    };
+    match channel {
         Err(err) => {
             tracing::error!(
                 "Failed to open channel to NFC authenticator, cannot receive user verification events: {:?}",

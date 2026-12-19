@@ -22,6 +22,7 @@
 - daemon: Build the list of devices offered to the user from libwebauthn's `available_transports()`, the same source discovery uses (#32)
 - daemon: Allow clients to cancel requests through xdg-desktop-portal.
 - daemon: Cancel a request when the client that started it disconnects, e.g. because it crashed (#274)
+- daemon: Never look for NFC readers from two threads at once. libnfc is not thread-safe, and doing so could crash in libusb; it made the unit tests crash about once every 300 runs.
 - daemon: Always mark request as cross-origin if top origin is set
 - ui: Pass the caller's activation token to the compositor when showing the dialog, so it can take focus when the requesting window is in the background (#152)
 - ui: Disable core dumps for the UI process, which handles typed PINs. Build with `-Denable_core_dumps=true` to allow them for debugging (#209)
