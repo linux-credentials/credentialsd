@@ -37,6 +37,8 @@ pub(crate) struct ViewModel {
 
     // Transports offered to the user, e.g. USB and hybrid
     transports: Vec<Transport>,
+    // Transports that gave up for this request, kept out of later updates
+    stopped_transports: Vec<Transport>,
     selected_device: Option<Device>,
 
     hybrid_qr_code_data: Option<Vec<u8>>,
@@ -77,6 +79,7 @@ impl ViewModel {
             title: String::default(),
             subtitle: String::default(),
             transports,
+            stopped_transports: Vec::new(),
             selected_device: None,
             hybrid_qr_code_data: None,
             pin_history: PinHistory::new()
@@ -183,8 +186,19 @@ impl ViewModel {
             .unwrap();
     }
 
+    /// Offers the transports the daemon now reports, e.g. hybrid once Bluetooth
+    /// was turned on, except those that gave up earlier in this request.
+    async fn set_transports(&mut self, transports: Vec<Transport>) {
+        self.transports = transports
+            .into_iter()
+            .filter(|transport| !self.stopped_transports.contains(transport))
+            .collect();
+        self.send_transports().await;
+    }
+
     /// Stops offering transports that gave up for this request.
     async fn drop_transports(&mut self, gone: &[Transport]) {
+        self.stopped_transports.extend_from_slice(gone);
         self.transports
             .retain(|transport| !gone.contains(transport));
         self.send_transports().await;
@@ -404,6 +418,10 @@ impl ViewModel {
                         .await
                         .unwrap();
                 }
+                Event::Background(BackgroundEvent::TransportsChanged(transports)) => {
+                    info!("Available transports changed: {transports:?}");
+                    self.set_transports(transports).await;
+                }
                 // A transport gave up for this request: stop offering it. No
                 // TransportRestarting here, as that would pull the user off the page
                 // of a transport that still works.
@@ -516,7 +534,9 @@ fn pin_prompt_change(event: &Event) -> Option<PinPrompt> {
         | BackgroundEvent::HybridStarted(_)
         | BackgroundEvent::HybridConnecting
         | BackgroundEvent::HybridConnected
-        | BackgroundEvent::HybridRestarting { .. } => None,
+        | BackgroundEvent::HybridRestarting { .. }
+        // E.g. hybrid becoming available because Bluetooth was turned on.
+        | BackgroundEvent::TransportsChanged(_) => None,
         BackgroundEvent::CeremonyCompleted
         | BackgroundEvent::PinNotSet { .. }
         | BackgroundEvent::NeedsUserVerification { .. }
@@ -554,6 +574,11 @@ mod tests {
     }
 
     fn view_model() -> (ViewModel, Harness) {
+        view_model_with(Vec::new())
+    }
+
+    /// Creates a view model that initially offers `transports`.
+    fn view_model_with(transports: Vec<Transport>) -> (ViewModel, Harness) {
         let (view_tx, view_rx) = unbounded();
         let (bg_tx, bg_rx) = unbounded();
         let (update_tx, updates) = unbounded();
@@ -566,7 +591,7 @@ mod tests {
             operation: Operation::PublicKeyCreate,
             rp_id: "example.com".to_string(),
             requesting_app: RequestingApplication::default(),
-            initial_transports: Vec::new(),
+            initial_transports: transports,
             window_handle: None,
             activation_token: None,
         };
@@ -586,7 +611,11 @@ mod tests {
     }
 
     fn start() -> Harness {
-        let (mut vm, harness) = view_model();
+        start_with(Vec::new())
+    }
+
+    fn start_with(transports: Vec<Transport>) -> Harness {
+        let (mut vm, harness) = view_model_with(transports);
         async_std::task::spawn(async move { vm.start_event_loop().await });
         harness
     }
@@ -613,6 +642,15 @@ mod tests {
             assert!(matches!(update, ViewUpdate::NeedsPin { .. }));
         }
 
+        /// Waits for the next view update, which must be the list of
+        /// transports to offer.
+        async fn next_transports(&self) -> Vec<Transport> {
+            match self.updates.recv().await.unwrap() {
+                ViewUpdate::SetTransports(transports) => transports,
+                other => panic!("expected SetTransports, got {other:?}"),
+            }
+        }
+
         /// Enters `pin` and returns true if it was sent to the backend.
         async fn enter_pin(&self, pin: &str) -> bool {
             self.view_tx
@@ -628,6 +666,54 @@ mod tests {
                 Err(other) => panic!("unexpected view update {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn transport_list_follows_daemon_updates() {
+        async_std::task::block_on(async {
+            let h = start_with(vec![Transport::Usb]);
+
+            h.bg_tx
+                .send(BackgroundEvent::TransportsChanged(vec![
+                    Transport::Usb,
+                    Transport::HybridQr,
+                ]))
+                .await
+                .unwrap();
+
+            assert_eq!(
+                h.next_transports().await,
+                [Transport::Usb, Transport::HybridQr]
+            );
+        });
+    }
+
+    #[test]
+    fn stopped_transport_stays_hidden_after_daemon_update() {
+        async_std::task::block_on(async {
+            let h = start_with(vec![Transport::Usb, Transport::Nfc]);
+
+            h.bg_tx
+                .send(BackgroundEvent::UsbRestarting {
+                    reason: TransportRestartReason::TransportUnavailable,
+                })
+                .await
+                .unwrap();
+            assert_eq!(h.next_transports().await, [Transport::Nfc]);
+
+            h.bg_tx
+                .send(BackgroundEvent::TransportsChanged(vec![
+                    Transport::Usb,
+                    Transport::Nfc,
+                    Transport::HybridQr,
+                ]))
+                .await
+                .unwrap();
+            assert_eq!(
+                h.next_transports().await,
+                [Transport::Nfc, Transport::HybridQr]
+            );
+        });
     }
 
     #[test]
@@ -669,6 +755,24 @@ mod tests {
                 })
                 .await;
             assert!(matches!(update, ViewUpdate::TransportRestarting { .. }));
+            assert!(!h.enter_pin("1234").await);
+        });
+    }
+
+    #[test]
+    fn transports_change_during_pin_prompt_keeps_history() {
+        async_std::task::block_on(async {
+            let h = start();
+            h.connect_usb().await;
+            h.needs_pin().await;
+            assert!(h.enter_pin("1234").await);
+            let update = h
+                .background(BackgroundEvent::TransportsChanged(vec![
+                    Transport::Usb,
+                    Transport::HybridQr,
+                ]))
+                .await;
+            assert!(matches!(update, ViewUpdate::SetTransports(_)));
             assert!(!h.enter_pin("1234").await);
         });
     }
