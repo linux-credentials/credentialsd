@@ -46,6 +46,12 @@ if get_option('enable_trusted_client_overrides')
   cargo_options += ['--features', 'trusted-client-overrides']
   warning('CREDSD_TRUSTED_CALLERS and CREDSD_TRUSTED_APP_IDS are enabled. Do not use this build outside development.')
 endif
+if get_option('test_authenticator')
+  if get_option('profile') != 'development'
+    error('test_authenticator requires -Dprofile=development')
+  endif
+  cargo_options += ['--features', 'test-authenticator']
+endif
 
 subdir('src')
 subdir('tests')
