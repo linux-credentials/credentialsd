@@ -24,6 +24,7 @@
 - daemon: Cancel a request when the client that started it disconnects, e.g. because it crashed (#274)
 - daemon: Always mark request as cross-origin if top origin is set
 - ui: Pass the caller's activation token to the compositor when showing the dialog, so it can take focus when the requesting window is in the background (#152)
+- ui: Stop logging errors and warnings when a request ends normally, e.g. when the user closes the window. Cleaning up after a request raced with the GUI closing and logged "Failed to send cancellation request to GUI" and similar messages.
 - ui: Disable core dumps for the UI process, which handles typed PINs. Build with `-Denable_core_dumps=true` to allow them for debugging (#209)
 - ui: Don't crash when a request ends while the UI is still sending it events, e.g. because the caller disconnected right after starting it
 - ui: Tell the user when they enter a PIN that was already tried for the current PIN prompt, instead of sending it again. Tried PINs are kept as fixed-size SHA-256 hashes in locked memory excluded from core dumps, and wiped as soon as the prompt ends (#209)
