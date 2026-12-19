@@ -479,24 +479,47 @@ async fn setup_cancellation(
     let (cancel_gui_tx, cancel_gui_rx) = channel::bounded(1);
     let client_disconnected_rx = notify_on_disconnected(connection, sender.clone().into()).await?;
     let cancel_task = async_std::task::spawn(async move {
-        let disconnect_fut = client_disconnected_rx.recv();
-        let cancel_fut = client_cancelled_rx.recv();
-        let gui_stopped_fut = gui_stopped_rx.recv();
+        enum Ended {
+            ClientDisconnected,
+            ClientCancelled,
+            GuiStopped,
+        }
+        let disconnect_fut = async {
+            (
+                Ended::ClientDisconnected,
+                client_disconnected_rx.recv().await,
+            )
+        };
+        let cancel_fut = async { (Ended::ClientCancelled, client_cancelled_rx.recv().await) };
+        let gui_stopped_fut = async { (Ended::GuiStopped, gui_stopped_rx.recv().await) };
 
-        match disconnect_fut.race(cancel_fut).race(gui_stopped_fut).await {
-            Ok(Ok(())) => {
-                tracing::debug!(%sender, "Client cancelled or disconnected, dropping request")
+        let (ended, result) = disconnect_fut.race(cancel_fut).race(gui_stopped_fut).await;
+        match (ended, result) {
+            (Ended::ClientDisconnected, Ok(Ok(()))) => {
+                tracing::debug!(%sender, "Client disconnected, dropping request")
             }
-            Ok(Err(err)) => {
+            (Ended::ClientDisconnected, Ok(Err(err))) => {
                 tracing::error!(%sender, %err, "Failed to watch for client disconnection")
             }
-            Err(_) => {
+            (Ended::ClientDisconnected, Err(_)) => {
                 tracing::error!(%sender, "Client disconnection task dropped prematurely")
+            }
+            // The channel also closes when the session is removed, e.g.
+            // after the user closed the window.
+            (Ended::ClientCancelled, _) => {
+                tracing::debug!(%sender, "Client cancelled or session closed, dropping request")
+            }
+            // Also when the UI event forwarder failed or was cancelled, while
+            // the GUI may still be running; it's cancelled below either way.
+            (Ended::GuiStopped, _) => {
+                tracing::debug!(%sender, "UI events ended, cleaning up request")
             }
         }
 
+        // The send only fails when the GUI has already closed, e.g. because
+        // the user closed the window, so there is nothing left to cancel.
         if cancel_gui_tx.send(()).await.is_err() {
-            tracing::error!("Failed to send cancellation request to GUI");
+            tracing::debug!("GUI already closed, not sending cancellation request");
         };
 
         match CeremonySession::shutdown(&object_server, session_handle.as_ref()).await {
@@ -604,10 +627,10 @@ impl CeremonyObject {
                 }
             }
             tracing::trace!("ui_events_task ending");
+            // The send only fails when the request was already cleaned up,
+            // e.g. because the client disconnected first.
             if stopped_tx.send(Ok(())).await.is_err() {
-                tracing::error!(
-                    "Failed to notify CredentialPortalBackend that request is ready for cleanup"
-                );
+                tracing::debug!("Request already cleaned up");
             };
         }));
 
@@ -782,7 +805,9 @@ impl CeremonySession {
             match object_server.interface(&session_handle).await {
                 Ok(iface) => iface,
                 Err(zbus::Error::InterfaceNotFound) => {
-                    tracing::warn!(%session_handle, "Session not found");
+                    // E.g. the GUI already shut it down when the user closed
+                    // the window, before the request was cleaned up.
+                    tracing::debug!(%session_handle, "Session already shut down");
                     return Ok(());
                 }
                 Err(err) => {
@@ -800,7 +825,7 @@ impl CeremonySession {
         match object_server.remove::<Self, _>(&session_handle).await {
             Ok(_) => Ok(()),
             Err(zbus::Error::InterfaceNotFound) => {
-                tracing::warn!(%session_handle, "Session not found, may have already been cleaned up");
+                tracing::debug!(%session_handle, "Session already shut down");
                 Ok(())
             }
             Err(err) => Err(err),
