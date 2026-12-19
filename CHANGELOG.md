@@ -19,6 +19,7 @@
 - build: Build the Rust code with Cargo's release profile again when Meson's `profile` is `release`. Since 0.4.0 it was built in debug mode.
 - build: Don't require libadwaita by default
 - daemon: Only read `CREDSD_TRUSTED_CALLERS` and `CREDSD_TRUSTED_APP_IDS` when built with `-Denable_trusted_client_overrides=true`, instead of in every debug build. Since 0.4.0's release builds were debug builds, they read these variables too.
+- build: Harden the systemd user services with seccomp-based sandboxing (system call filter, address family and namespace restrictions, no new privileges) (#21)
 - daemon: Build the list of devices offered to the user from libwebauthn's `available_transports()`, the same source discovery uses (#32)
 - daemon: Allow clients to cancel requests through xdg-desktop-portal.
 - daemon: Cancel a request when the client that started it disconnects, e.g. because it crashed (#274)
