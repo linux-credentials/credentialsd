@@ -276,6 +276,17 @@ impl<H: HybridHandler + Send, N: NfcHandler + Send, U: UsbHandler + Send>
     }
 }
 
+/// Held while calling into libnfc, which libwebauthn uses to find NFC readers.
+///
+/// libnfc isn't thread-safe: two threads looking for readers at the same time
+/// can crash in libusb, which keeps its device list in global state. Requests
+/// are handled one at a time, but the NFC handler looks for and opens readers
+/// while a request runs, and tests start requests in parallel.
+///
+/// Commands sent to an open reader don't take the lock; only finding and
+/// opening readers set up libusb.
+pub(super) static LIBNFC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[async_trait]
 impl<H: HybridHandler + Send, N: NfcHandler + Send, U: UsbHandler + Send> ManageDevice
     for CredentialService<H, N, U>
@@ -285,7 +296,11 @@ impl<H: HybridHandler + Send, N: NfcHandler + Send, U: UsbHandler + Send> Manage
         request: &CredentialRequest,
         tx: oneshot::Sender<Result<CredentialResponse, CredentialServiceError>>,
     ) -> Result<(RequestId, CancellationToken), CredentialServiceError> {
-        let supported_transports = supported_transports(&available_transports().await);
+        let available = {
+            let _libnfc = LIBNFC.lock().await;
+            available_transports().await
+        };
+        let supported_transports = supported_transports(&available);
         let mut cred_request = self.ctx.lock().unwrap();
         if cred_request.is_some() {
             Err(CredentialServiceError::Internal(
