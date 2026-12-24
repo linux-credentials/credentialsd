@@ -14,6 +14,7 @@ credentialsd-common = { path = "../credentialsd-common" }
 
 futures-lite.workspace = true
 libc.workspace = true
+memsafe = "=1.1.0"
 rand = "=0.10.2"
 serde.workspace = true
 sha2 = "=0.10.9"
