@@ -27,6 +27,7 @@
 - ui: Disable core dumps for the UI process, which handles typed PINs. Build with `-Denable_core_dumps=true` to allow them for debugging (#209)
 - ui: Don't crash when a request ends while the UI is still sending it events, e.g. because the caller disconnected right after starting it
 - ui: Tell the user when they enter a PIN that was already tried for the current PIN prompt, instead of sending it again. Tried PINs are kept as fixed-size SHA-256 hashes in locked memory excluded from core dumps, and wiped as soon as the prompt ends (#209)
+- ui: Make the memory page holding the tried-PIN hashes inaccessible except while it is being used
 
 # 0.4.0 [2026-11-05]
 

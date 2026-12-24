@@ -98,7 +98,13 @@ impl ViewModel {
         else {
             return false;
         };
-        history.check(salt, pin.as_bytes()) == PinCheck::AlreadyTried
+        match history.check(salt, pin.as_bytes()) {
+            Ok(result) => result == PinCheck::AlreadyTried,
+            Err(err) => {
+                warn!(%err, "Not warning about repeated PIN entries");
+                false
+            }
+        }
     }
 
     /// Starts a PIN history when a device asks for a PIN, and wipes it as
@@ -116,8 +122,10 @@ impl ViewModel {
             Some(PinPrompt::Closed) => {
                 if self.pin_salt.take().is_some()
                     && let Some(history) = self.pin_history.as_mut()
+                    && let Err(err) = history.clear()
                 {
-                    history.clear();
+                    warn!(%err, "Failed to clear PIN history, not warning about repeated PIN entries");
+                    self.pin_history = None;
                 }
             }
             None => {}
@@ -176,7 +184,7 @@ impl ViewModel {
             .unwrap();
     }
 
-    async fn send_transports(&self) {
+    async fn send_transports(&mut self) {
         self.tx_update
             .send(ViewUpdate::SetTransports(self.transports.to_owned()))
             .await
@@ -198,7 +206,7 @@ impl ViewModel {
         }
     }
 
-    pub(crate) async fn start_discovery(&self) {
+    pub(crate) async fn start_discovery(&mut self) {
         let cred_service = self.flow_controller.lock().await;
         (*cred_service).discover_authenticators().await.unwrap();
     }
@@ -687,7 +695,7 @@ mod tests {
 
             vm.track_pin_prompt(&Event::Background(error));
             assert!(vm.pin_salt.is_none());
-            assert!(vm.pin_history.as_ref().unwrap().is_empty());
+            assert!(vm.pin_history.as_mut().unwrap().is_empty());
         }
     }
 
@@ -744,18 +752,18 @@ mod tests {
         }));
         assert!(vm.pin_salt.is_some());
         assert!(!vm.pin_already_tried("1234"));
-        assert!(!vm.pin_history.as_ref().unwrap().is_empty());
+        assert!(!vm.pin_history.as_mut().unwrap().is_empty());
 
         vm.track_pin_prompt(&Event::Background(BackgroundEvent::NeedsUserPresence));
         assert!(vm.pin_salt.is_none());
-        assert!(vm.pin_history.as_ref().unwrap().is_empty());
+        assert!(vm.pin_history.as_mut().unwrap().is_empty());
     }
 
     #[test]
     fn pin_entered_without_prompt_is_not_recorded() {
         let (mut vm, _h) = view_model();
         assert!(!vm.pin_already_tried("1234"));
-        assert!(vm.pin_history.as_ref().unwrap().is_empty());
+        assert!(vm.pin_history.as_mut().unwrap().is_empty());
     }
 
     #[test]
