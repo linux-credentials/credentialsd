@@ -16,6 +16,7 @@ should work.
 
 To build, you need the following utility packages and development library packages.
 
+- blueprint-compiler 0.20.4+ (Ubuntu 26.04 only has 0.19)
 - GTK4
 - gettext
 - libdbus-1
@@ -31,29 +32,21 @@ Using the web extension also requires `python3-dbus-next`.
 ### Debian/Ubuntu
 
 ```shell
+# Build tools, project libraries, and python3-dbus-next for the web extension
 sudo apt update && sudo apt install \
-  # Build dependencies
-  curl git build-essential \
-  # Meson/Ninja dependencies
-  meson ninja-build \
-  # project dependencies
+  curl git build-essential meson ninja-build blueprint-compiler clang libclang-dev zip \
   libgtk-4-dev gettext libdbus-1-dev libnfc-dev libpcsclite-dev libssl-dev libudev-dev \
-  # web extension dependencies
   python3-dbus-next
 ```
 
 ### Fedora
 
 ```shell
-# Build dependencies
+# Build tools, project libraries, and python3-dbus-next for the web extension
 sudo dnf groupinstall "Development Tools"
 sudo dnf install \
-  curl git \
-  # Meson/Ninja dependencies
-  meson ninja-build \
-  # project dependencies
+  curl git meson ninja-build \
   gtk4-devel gettext dbus-devel libnfc-devel pcsc-lite-devel openssl-devel systemd-udev \
-  # web extension dependencies
   python3-dbus-next
 ```
 
