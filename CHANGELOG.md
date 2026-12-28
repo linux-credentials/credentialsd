@@ -7,6 +7,7 @@
 - Renamed the `username` field of `Credential` to `display_name`, matching WebAuthn's `user.displayName`.
 - `CreateSession` takes the list of available transports (`as`) instead of placeholder devices (`a(ss)`).
 - daemon/ui: Add `TransportUnavailable` restart reason, sent when a transport stops after repeated failures; the UI then stops offering it.
+- The `options` argument of the `CredentialSelected` signal is now a vardict (`a{sv}`), as documented. The daemon ignored the signal from backends that sent it that way, so users couldn't choose between multiple credentials.
 
 ## Improvements
 
