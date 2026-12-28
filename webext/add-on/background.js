@@ -9,27 +9,38 @@
 
 const browserAPI = globalThis.browser || globalThis.chrome;
 
+const HELPER = 'xyz.iinuwa.credentialsd_helper';
+
 function connected(port) {
-  const portId = port.sender.tab.id;
-  console.log('[credentialsd] received connection from content script', portId);
-  port.onMessage.addListener((msg) => rcvFromContent(msg, port));
+  console.log('[credentialsd] received connection from content script', port.sender.tab.id);
+  const helpers = new Map();
+  port.onMessage.addListener((msg) => {
+    if (msg.cmd === 'cancel') helpers.get(msg.requestId)?.disconnect();
+    else forwardToHelper(msg, port, helpers);
+  });
+  port.onDisconnect.addListener(() => helpers.forEach((helper) => helper.disconnect()));
 }
 
-async function rcvFromContent(msg, port) {
-  const { requestId, cmd, options = null } = msg;
+function forwardToHelper({ requestId, cmd, options = null }, port, helpers) {
   console.debug('[credentialsd] forwarding', cmd, 'to native app');
-
   const origin = port.sender.origin;
   const topOrigin = new URL(port.sender.tab.url).origin;
-  const request = { requestId, cmd, options, origin, topOrigin };
 
-  try {
-    const response = await browserAPI.runtime.sendNativeMessage('xyz.iinuwa.credentialsd_helper', request);
+  // Disconnecting stops the helper, which makes the portal cancel the request.
+  const helper = browserAPI.runtime.connectNative(HELPER);
+  helpers.set(requestId, helper);
+  helper.onMessage.addListener((response) => {
     console.log('[credentialsd] received from native, forwarding to content');
+    helpers.delete(requestId);
     port.postMessage(response);
-  } catch (error) {
-    console.error('[credentialsd] Error sending message to native app', error.message);
-  }
+    helper.disconnect();
+  });
+  helper.onDisconnect.addListener(() => {
+    if (!helpers.delete(requestId)) return;
+    const error = helper.error ?? browserAPI.runtime.lastError;
+    console.error('[credentialsd] native app disconnected', error?.message);
+  });
+  helper.postMessage({ requestId, cmd, options, origin, topOrigin });
 }
 
 // Listen for connections from content script
