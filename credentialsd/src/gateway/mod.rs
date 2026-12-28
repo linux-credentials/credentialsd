@@ -372,6 +372,10 @@ fn check_origin_from_app(
             "firefox-developer-edition",
             // Debian's Firefox ESR, launched from firefox-esr.desktop
             "firefox-esr",
+            // Mozilla's Debian packages of the other release channels
+            "firefox-beta",
+            "firefox-devedition",
+            "firefox-nightly",
             "xyz.iinuwa.credentialsd.DemoCredentialsUi",
             // WPE/WebKitGTK browsers
             "org.gnome.Epiphany",
@@ -686,11 +690,13 @@ mod test {
     }
 
     #[test]
-    fn test_firefox_esr_is_privileged() {
-        assert!(matches!(
-            request_kind_for_app("firefox-esr"),
-            RequestKind::Privileged { .. }
-        ))
+    fn test_firefox_channels_are_privileged() {
+        for channel in ["esr", "beta", "devedition", "nightly"] {
+            assert!(matches!(
+                request_kind_for_app(&format!("firefox-{channel}")),
+                RequestKind::Privileged { .. }
+            ))
+        }
     }
 
     #[test]

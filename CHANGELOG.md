@@ -15,6 +15,7 @@
 - daemon: Show the UI through the backend that xdg-desktop-portal selects, passed in the new `ui_backend` option
 - daemon: Accept `http://localhost` (any port) as the origin or top origin for privileged clients. Other plain-HTTP hosts are still rejected (#277)
 - daemon: Treat Debian's Firefox ESR (app ID `firefox-esr`) as a privileged client, like the other Firefox builds
+- daemon: Treat Mozilla's Firefox Beta, Developer Edition and Nightly packages as privileged clients
 - daemon: Treat some WebKitGTK browsers (GNOME Web/Epiphany, Eolie, and Wig) as privileged clients
 - build: Build the Rust code with Cargo's release profile again when Meson's `profile` is `release`. Since 0.4.0 it was built in debug mode.
 - build: Don't require libadwaita by default
