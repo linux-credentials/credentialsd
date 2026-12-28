@@ -91,6 +91,7 @@ pub struct Credential {
 /// Emitted when an an authenticator presents multiple matching credentials, and
 /// the user selects one of them.
 #[derive(Clone, Debug, PartialEq, SerializeDict, DeserializeDict, Type)]
+#[zvariant(signature = "dict")]
 pub struct CredentialSelectedOptions {}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -408,9 +409,14 @@ impl Display for WindowHandle {
 
 #[cfg(test)]
 mod tests {
-    use zvariant::Value;
+    use zvariant::{Type, Value};
 
-    use super::Credential;
+    use super::{Credential, CredentialSelectedOptions};
+
+    #[test]
+    fn credential_selected_options_is_a_vardict() {
+        assert_eq!(CredentialSelectedOptions::SIGNATURE, "a{sv}");
+    }
 
     #[test]
     fn credential_dict_uses_webauthn_field_names() {

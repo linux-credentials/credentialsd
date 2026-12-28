@@ -55,6 +55,7 @@ sequenceDiagram
 - (Gateway): Flatten nested D-Bus struct with `request_json` on CreateCredential and GetCredential
 - (Gateway): Remove Client Capabilities method from Gateway API until further notice.
 - (UI Controller): Renamed the `username` field of `Credential` to `display_name`, matching WebAuthn's `user.displayName`.
+- (UI Controller): The `options` argument of the `CredentialSelected` signal is now a vardict (`a{sv}`).
 
 ### Improvements
 
