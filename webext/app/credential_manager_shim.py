@@ -565,15 +565,15 @@ async def run(interface, cmd, options, origin, top_origin):
         signal_unknown_credential = await interface.get_signal_unknown_credential()
 
         response = {
-            "conditional_create": conditional_create,
-            "conditional_get": conditional_get,
-            "hybrid_transport": hybrid_transport,
-            "passkey_platform_authenticator": passkey_platform_authenticator,
-            "user_verifying_platform_authenticator": user_verifying_platform_authenticator,
-            "related_origins": related_origins,
-            "signal_all_accepted_credentials": signal_all_accepted_credentials,
-            "signal_current_user_details": signal_current_user_details,
-            "signal_unknown_credential": signal_unknown_credential,
+            "conditionalCreate": conditional_create,
+            "conditionalGet": conditional_get,
+            "hybridTransport": hybrid_transport,
+            "passkeyPlatformAuthenticator": passkey_platform_authenticator,
+            "userVerifyingPlatformAuthenticator": user_verifying_platform_authenticator,
+            "relatedOrigins": related_origins,
+            "signalAllAcceptedCredentials": signal_all_accepted_credentials,
+            "signalCurrentUserDetails": signal_current_user_details,
+            "signalUnknownCredential": signal_unknown_credential,
         }
         return response
     else:
@@ -592,7 +592,7 @@ async def main():
     try:
         interface = await get_interface()
         cmd = receivedMessage["cmd"]
-        options = receivedMessage.get("options", None)
+        options = receivedMessage.get("options") or {}
         origin = receivedMessage["origin"]
         top_origin = receivedMessage["topOrigin"]
         credentialsd_task = asyncio.create_task(
