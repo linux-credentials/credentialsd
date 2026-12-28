@@ -29,11 +29,17 @@ window.addEventListener('message', (event) => {
   }
 });
 
-function startRequest() {
+function startRequest(signal) {
   const requestId = requestCounter++;
   let resolve, reject;
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
   pendingRequests[requestId] = { resolve, reject };
+  signal?.addEventListener('abort', () => {
+    if (!pendingRequests[requestId]) return;
+    delete pendingRequests[requestId];
+    window.postMessage({ type: 'credentialsd-request', requestId, cmd: 'cancel' }, '*');
+    reject(signal.reason);
+  }, { once: true });
   return { requestId, promise };
 }
 
@@ -178,7 +184,8 @@ if (navigator.credentials) {
 
     console.log('[credentialsd] intercepting navigator.credentials.create');
     const { signal, ...rest } = options;
-    const { requestId, promise } = startRequest();
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const { requestId, promise } = startRequest(signal);
     const serialized = serializePublicKeyOptions(rest);
 
     window.postMessage({
@@ -199,7 +206,8 @@ if (navigator.credentials) {
 
     console.log('[credentialsd] intercepting navigator.credentials.get');
     const { signal, ...rest } = options;
-    const { requestId, promise } = startRequest();
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const { requestId, promise } = startRequest(signal);
     const serialized = serializePublicKeyOptions(rest);
 
     window.postMessage({

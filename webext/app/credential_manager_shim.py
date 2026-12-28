@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import signal
 import struct
 import sys
 from typing import Optional
@@ -588,6 +587,8 @@ async def main():
     cancel_task = asyncio.create_task(quit.wait())
 
     receivedMessage = getMessage()
+    # The browser closes stdin when it abandons the request.
+    asyncio.get_running_loop().add_reader(sys.stdin, quit.set)
     request_id = receivedMessage["requestId"]
     try:
         interface = await get_interface()
@@ -630,5 +631,4 @@ async def main():
     logging.info("quitting credential_manager_shim")
 
 
-signal.signal(signal.SIGTERM, lambda _, __: quit.set())
 asyncio.run(main())
