@@ -508,7 +508,10 @@ async def get_interface():
             {},
         ],
     )
-    await bus.call(msg)
+    response = await bus.call(msg)
+
+    if response.error_name:
+        raise Exception(f"Failed to register on registry: {response.body}")
 
     with open(DBUS_DOC_FILE, "r") as f:
         introspection = f.read()

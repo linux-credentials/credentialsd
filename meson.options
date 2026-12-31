@@ -36,6 +36,12 @@ option(
   value: false,
   description: 'Let the CREDSD_TRUSTED_CALLERS and CREDSD_TRUSTED_APP_IDS environment variables add trusted callers and privileged app IDs to the daemon, for development. Defaults to false because any process in the user session could then request credentials for any origin.',
 )
+option(
+  'extension_app_id',
+  type: 'string',
+  value: 'org.mozilla.firefox',
+  description: 'The app id the extension will attempt to register as.',
+)
 
 # Features
 option(
